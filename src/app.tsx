@@ -1,5 +1,5 @@
 import { Box, Text, useApp, useInput, usePaste, useWindowSize } from "ink";
-import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
 import stringWidth from "string-width";
 import type { Client } from "./client.ts";
 import { commandIn, runCommand, suggest, usage } from "./commands.ts";
@@ -39,7 +39,10 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   // Drafts live in a ref so keys that arrive between renders are never lost. Each channel has its own,
   // so text meant for a private channel can't be sent to the lobby after pressing Tab.
   const drafts = useRef(new Map<string, Draft>());
-  const [scroll, setScroll] = useState<number | null>(null);
+  // Also refs: a key can arrive before the handler from the latest draw is in place, and must not use old positions.
+  const scroll = useRef<number | null>(null);
+  const view = useRef({ end: 0, total: 0, space: 1 });
+  const setScroll = (to: number | null) => { scroll.current = to; refresh(); };
   const confirming = useRef(false);
   const picked = useRef(0);
 
@@ -97,10 +100,12 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
     () => layout(client.current.lines, pane - 4, { nick: client.opts.nick, pub: client.opts.identity.pub }),
     [client.active, client.current.rev, pane],
   );
-  const end = scroll === null ? all.length : Math.min(all.length, Math.max(space, scroll));
-  const page = (by: number) => {
-    const next = Math.max(Math.min(space, all.length), end + by);
-    setScroll(next >= all.length ? null : next);
+  const end = scroll.current === null ? all.length : Math.min(all.length, Math.max(space, scroll.current));
+  view.current = { end, total: all.length, space };
+  const page = (direction: 1 | -1) => {
+    const v = view.current;
+    v.end = Math.min(v.total, Math.max(Math.min(v.space, v.total), v.end + direction * Math.max(1, v.space - 1)));
+    setScroll(v.end >= v.total ? null : v.end);
   };
   const switchTo = (step: number) => {
     const ids = [...client.channels.keys()];
@@ -149,8 +154,8 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
       if (key.upArrow || key.downArrow) { picked.current = (picked.current + (key.upArrow ? -1 : 1) + options.length) % options.length; return refresh(); }
     }
     if (key.tab) return switchTo(key.shift ? -1 : 1);
-    if (key.pageUp) return page(-(space - 1));
-    if (key.pageDown) return page(space - 1);
+    if (key.pageUp) return page(-1);
+    if (key.pageDown) return page(1);
     if (key.leftArrow) return edit(text, at - back);
     if (key.rightArrow) return edit(text, at + ahead);
     if (key.home || (key.ctrl && input === "a")) return edit(text, 0);

@@ -43,6 +43,14 @@ test("scrolling back and returning", async () => {
   await s.type("\x1b[5~"); await s.sees("Newer messages below"); expect(s.frame()).not.toContain("line-59.");
   await s.type("\x1b[6~"); await s.sees("line-59.");
 });
+test("two quick Page Ups scroll two pages", async () => {
+  const s = await screen();
+  for (let i = 0; i < 300; i++) s.client.notice(`line-${i}.`);
+  await s.sees("line-299.");
+  await s.type("\x1b[5~\x1b[5~"); await s.sees("Newer messages below");
+  await s.type("\x1b[6~"); await Bun.sleep(100); expect(s.frame()).toContain("Newer messages below");
+  await s.type("\x1b[6~"); await s.sees("line-299.");
+});
 test("unknown commands and codes are explained", async () => {
   const s = await screen();
   await s.type("/nope", ENTER); await s.sees("no /nope command");

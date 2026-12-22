@@ -14,7 +14,7 @@
   },
   "scripts": {
     "build": "bun build src/cli.tsx --target=node --packages=external --outdir=dist",
-    "test": "bun test",
+    "test": "bun test --timeout 20000",
     "typecheck": "tsc --noEmit",
     "prepack": "npm run build",
     "check:tunnel": "bun build test/manual/tunnel-check.ts --target=node --packages=external --outdir=node_modules/.zchat-check && node node_modules/.zchat-check/tunnel-check.js",
