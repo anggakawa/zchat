@@ -1,40 +1,16 @@
 import { Box, Text, useApp, useInput, usePaste, useWindowSize } from "ink";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import stringWidth from "string-width";
-import wrapAnsi from "wrap-ansi";
-import type { Client, Line } from "./client.ts";
+import type { Client } from "./client.ts";
 import { commandIn, runCommand, suggest, usage } from "./commands.ts";
 import { parseChannelCode } from "./crypto.ts";
-import { cleanText } from "./text.ts";
+import { layout, type Row } from "./rows.ts";
+import { cleanText, MAX_TEXT } from "./text.ts";
+import { fit, LOBBY_COLOR, LOGO, ON_COLOR, pad, personColor, PRIVATE_COLOR, split, WARN_COLOR } from "./theme.ts";
 
-type Row = { key: string; time: string; nick: string; color?: string; text: string; dim: boolean };
 type Draft = { text: string; at: number };
 
-const COLORS = ["cyan", "green", "yellow", "magenta", "blue", "red"];
-const SIDEBAR = 24, WIDE = 70;
-const graphemes = new Intl.Segmenter();
-const split = (s: string) => [...graphemes.segment(s)].map((g) => g.segment);
-const colorOf = (pub: string) => COLORS[[...pub].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
-
-const wrapped = new WeakMap<Line, { width: number; rows: Row[] }>();
-function rowsFor(line: Line, width: number): Row[] {
-  const hit = wrapped.get(line);
-  if (hit?.width === width) return hit.rows;
-  const date = new Date(line.ts);
-  const time = [date.getHours(), date.getMinutes()].map((n) => (Number.isNaN(n) ? "--" : String(n).padStart(2, "0"))).join(":");
-  const nick = line.kind === "chat" ? line.nick : "";
-  const indent = 6 + (nick ? nick.length + 1 : 0);
-  const rows = wrapAnsi(line.text, Math.max(8, width - indent), { hard: true, trim: false }).split("\n").map((text, i): Row => ({
-    key: line.id + i,
-    time: i ? "" : time,
-    nick: i ? " ".repeat(nick.length) : nick,
-    color: line.kind === "chat" ? colorOf(line.pub) : undefined,
-    text,
-    dim: line.kind === "notice",
-  }));
-  wrapped.set(line, { width, rows });
-  return rows;
-}
+const SIDEBAR = 26, WIDE = 74, TALL = 15;
 
 /** The part of the draft that fits on one line, always including the cursor. */
 function visibleDraft({ text, at }: Draft, width: number) {
@@ -79,13 +55,17 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
     return () => { client.off("change", change).off("rejected", rejected); };
   }, [client]);
 
-  const wide = columns >= WIDE;
-  const width = wide ? columns - SIDEBAR - 1 : columns;
+  // Short windows drop the outer decoration and narrow ones drop the sidebar, so messages keep the space.
+  const tall = height >= TALL;
+  const wide = tall && columns >= WIDE;
+  const pane = wide ? columns - SIDEBAR : columns;
   const menu = confirming.current ? [] : suggest(draft().text, client.isOwner);
-  const menuRows = Math.max(0, Math.min(menu.length, height - 8));
+  const chrome = tall ? 7 : 4;
+  const menuRows = Math.max(0, Math.min(menu.length, height - chrome - 3));
   const menuStart = Math.max(0, picked.current - menuRows + 1);
-  const space = Math.max(1, height - 5 - menuRows);
-  const all = client.current.lines.flatMap((l) => rowsFor(l, width));
+  const space = Math.max(1, height - chrome - menuRows);
+  const me = { nick: client.opts.nick, pub: client.opts.identity.pub };
+  const all = layout(client.current.lines, pane - 4, me);
   const end = scroll === null ? all.length : Math.min(all.length, Math.max(space, scroll));
   const page = (by: number) => {
     const next = Math.max(Math.min(space, all.length), end + by);
@@ -115,7 +95,7 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
       return;
     }
     const problem = client.send(text.startsWith("//") ? text.slice(1) : text);
-    if (problem) client.notice(problem); else edit("", 0);
+    if (problem) client.notice(problem, client.current, "warn"); else edit("", 0);
   };
 
   usePaste((text) => { if (!confirming.current) insert(text); });
@@ -154,61 +134,147 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   });
 
   const { name, secret } = client.current;
+  const offline = client.status === "reconnecting";
+  const accent = offline || confirming.current ? WARN_COLOR : secret ? PRIVATE_COLOR : LOBBY_COLOR;
   const elsewhere = [...client.channels.values()].reduce((n, c) => n + c.unread, 0);
-  const status = client.status === "reconnecting" ? "reconnecting..." : `${client.people.length} online`;
-  const prompt = `${name}${secret ? " (private)" : ""} > `;
-  const typing = commandIn(draft().text);
-  const hint = menu.length ? `${picked.current + 1} of ${menu.length}   Up/Down to choose, Enter to pick, Esc to cancel`
+  const { text } = draft();
+  const typing = commandIn(text);
+  const hint = menu.length ? `${picked.current + 1} of ${menu.length}   Up/Down choose   Enter pick   Esc cancel`
     : typing ? `${usage(typing)}: ${typing.help}`
+    : !tall && end < all.length ? "Newer messages below. Page Down to see them."
     : client.people.length < 2 ? "You're the only one here. Type /invite to get the code to send people."
-    : `/ for commands${client.channels.size > 1 ? "   Tab to switch channel" : ""}${all.length > space ? "   Page Up to scroll back" : ""}`;
-  const shown = visibleDraft(draft(), Math.max(4, columns - prompt.length - 1));
+    : `/ commands${client.channels.size > 1 ? "   Tab next channel" : ""}${all.length > space ? "   Page Up older messages" : ""}`;
+  const whoReads = confirming.current ? "Close the room for everyone?"
+    : offline ? "Connection lost. Reconnecting..."
+    : secret ? "◆ Private: only people with the code can read this"
+    : "Everyone in the room can read this";
+  const label = secret ? `◆ ${name}` : `# ${name}`;
+  const shown = visibleDraft(draft(), Math.max(4, columns - 7));
+  const visible = all.slice(Math.max(0, end - space), end);
+  const quiet = !client.current.lines.some((l) => l.kind === "chat") && space - visible.length >= 7;
 
   return (
     <Box flexDirection="column" width={columns} height={height}>
-      <Box justifyContent="space-between" height={1}>
-        <Text bold wrap="truncate">{client.room} / {secret ? "" : "#"}{name}{secret ? " (private)" : ""}</Text>
-        <Text color={client.status === "reconnecting" ? "yellow" : undefined} dimColor={client.status === "online"} wrap="truncate">{!wide && elsewhere ? `${elsewhere} unread (Tab)  ` : ""}{status}</Text>
-      </Box>
-      <Text dimColor>{"─".repeat(columns)}</Text>
-      <Box height={space}>
-        {wide && <Sidebar client={client} height={space} />}
-        <Box flexDirection="column" justifyContent="flex-end" width={width} height={space}>
-          {all.slice(Math.max(0, end - space), end).map((r) => (
-            <Text key={r.key} wrap="truncate">
-              <Text dimColor>{r.time.padEnd(6)}</Text>
-              {r.nick && <Text color={r.color} bold>{r.nick} </Text>}
-              <Text dimColor={r.dim}>{r.text || " "}</Text>
-            </Text>
-          ))}
+      {tall && (
+        <Box justifyContent="space-between" paddingX={1} height={1}>
+          <Text bold wrap="truncate">{client.room}</Text>
+          <Text wrap="truncate">
+            {!wide && elsewhere > 0 && <Text color={accent} bold>{elsewhere} unread   </Text>}
+            <Text color={offline ? WARN_COLOR : "#3FA34D"}>● </Text>{offline ? "offline" : `${client.people.length} here`}
+          </Text>
+        </Box>
+      )}
+      <Box height={space + (tall ? 2 : 1)}>
+        {wide && <Sidebar client={client} space={space} accent={accent} />}
+        <Box flexDirection="column" width={pane}>
+          <Edge width={pane} color={accent} title={label} bold end={tall ? "" : `${elsewhere ? `${elsewhere} unread, ` : ""}${client.people.length} here`} />
+          <Sides height={space} color={accent}>
+            {quiet && <Welcome name={name} isPrivate={!!secret} />}
+            {visible.map((r) => <MessageRow key={r.key} row={r} accent={accent} />)}
+          </Sides>
+          {tall && <Edge width={pane} color={accent} bottom title={end < all.length ? "Newer messages below, Page Down" : ""} />}
         </Box>
       </Box>
-      <Text dimColor>{end < all.length ? "─ newer messages below (Page Down) ".padEnd(columns, "─").slice(0, columns) : "─".repeat(columns)}</Text>
-      {menu.slice(menuStart, menuStart + menuRows).map((c, i) => (
-        <Text key={c.name} wrap="truncate" inverse={menuStart + i === picked.current}> {usage(c).padEnd(16)} {c.help} </Text>
-      ))}
-      {confirming.current
-        ? <Text color="yellow" wrap="truncate">Quit? This closes the room for everyone. y/n</Text>
-        : <Text wrap="truncate"><Text color={secret ? "magenta" : "cyan"}>{prompt}</Text>{shown.left}<Text inverse>{shown.cursor}</Text>{shown.right}</Text>}
-      <Text dimColor wrap="truncate">{confirming.current ? " " : hint}</Text>
+      <Edge width={columns} color={accent} title={whoReads} end={text.length > MAX_TEXT - 500 ? `${text.length} of ${MAX_TEXT}` : ""} />
+      <Sides height={menuRows + 1} color={accent}>
+        {menu.slice(menuStart, menuStart + menuRows).map((c, i) => {
+          const on = menuStart + i === picked.current;
+          return (
+            <Text key={c.name} wrap="truncate" backgroundColor={on ? accent : undefined} color={on ? ON_COLOR : undefined}>
+              <Text bold> {usage(c).padEnd(16)}</Text>{pad(fit(` ${c.help}`, columns - 21), columns - 21)}
+            </Text>
+          );
+        })}
+        {confirming.current
+          ? <Text wrap="truncate"><Text color={WARN_COLOR} bold>y</Text> to close it, any other key to stay</Text>
+          : (
+            <Text wrap="truncate">
+              <Text color={accent} bold>{"> "}</Text>{shown.left}<Text inverse>{shown.cursor}</Text>{shown.right}
+              {!text && <Text dimColor>Message {secret ? name : `#${name}`}</Text>}
+            </Text>
+          )}
+      </Sides>
+      {tall && <Edge width={columns} color={accent} bottom />}
+      <Text dimColor wrap="truncate">{"  "}{confirming.current ? "" : hint}</Text>
     </Box>
   );
 }
 
-function Sidebar({ client, height }: { client: Client; height: number }) {
+/** A panel's top or bottom edge, with an optional title set into the line. */
+function Edge({ width, color, title = "", end = "", bottom = false, bold = false, join = false }: { width: number; color: string; title?: string; end?: string; bottom?: boolean; bold?: boolean; join?: boolean }) {
+  const [left, right] = join ? ["├", "┤"] : bottom ? ["╰", "╯"] : ["╭", "╮"];
+  const tail = end ? ` ${end} ─` : "";
+  const head = title ? ` ${fit(title, width - 6 - stringWidth(tail))} ` : "";
+  return (
+    <Text wrap="truncate" color={color}>
+      {left}─<Text bold={bold}>{head}</Text>{"─".repeat(Math.max(0, width - 3 - stringWidth(head) - stringWidth(tail)))}{tail}{right}
+    </Text>
+  );
+}
+function Sides({ height, color, children }: { height: number; color: string; children: ReactNode }) {
+  return (
+    <Box flexDirection="column" justifyContent="flex-end" height={height} paddingX={1} overflow="hidden" borderStyle="round" borderTop={false} borderBottom={false} borderColor={color}>
+      {children}
+    </Box>
+  );
+}
+
+function MessageRow({ row, accent }: { row: Row; accent: string }) {
+  const { kind, text, color, time, you } = row;
+  if (kind === "gap") return <Text> </Text>;
+  if (kind === "name") return <Text wrap="truncate"><Text color={color} bold>{text}</Text><Text dimColor>{you ? " (you)" : ""}  {time}</Text></Text>;
+  if (kind === "text") return <Text wrap="truncate"><Text color={color}>▎ </Text>{text}</Text>;
+  return (
+    <Text wrap="truncate">
+      <Text dimColor>{pad(time ?? "", 6)}</Text>
+      <Text color={kind === "warn" ? WARN_COLOR : kind === "code" ? accent : undefined} bold={kind === "code"} dimColor={kind === "notice"}>{text}</Text>
+    </Text>
+  );
+}
+
+export function Logo() {
+  return <Box flexDirection="column">{LOGO.map((l) => <Text key={l}><Text color={LOBBY_COLOR}>{l.slice(0, 7)}</Text><Text color={PRIVATE_COLOR}>{l.slice(7)}</Text></Text>)}</Box>;
+}
+function Welcome({ name, isPrivate }: { name: string; isPrivate: boolean }) {
+  return (
+    <Box flexGrow={1} flexDirection="column" alignItems="center" justifyContent="center">
+      <Logo />
+      <Text> </Text>
+      <Text wrap="truncate">{isPrivate ? `Welcome to ${name}. Even the host needs the code to read it.` : "Say hello, or type /invite to bring people in."}</Text>
+      <Text dimColor wrap="truncate">{isPrivate ? "Type /invite to see the code again." : "Want to talk privately? Type /private and a name."}</Text>
+    </Box>
+  );
+}
+
+function Sidebar({ client, space, accent }: { client: Client; space: number; accent: string }) {
   const channels = [...client.channels.values()];
-  const room = Math.max(0, height - Math.min(channels.length, height) - 2);
+  const inner = SIDEBAR - 4;
+  const most = Math.max(1, Math.min(channels.length, Math.floor(space / 2)));
+  const from = Math.max(0, Math.min(channels.findIndex((c) => c.id === client.active), channels.length - most));
+  const room = Math.max(0, space - most - 1);
   const people = client.people.length > room ? client.people.slice(0, Math.max(0, room - 1)) : client.people;
   return (
-    <Box flexDirection="column" width={SIDEBAR} marginRight={1} height={height} overflow="hidden">
-      {channels.map((c) => (
-        <Text key={c.id} wrap="truncate" inverse={c.id === client.active} bold={c.unread > 0}>
-          {c.secret ? "* " : "# "}{c.name}{c.unread ? ` (${c.unread})` : ""}
-        </Text>
-      ))}
-      {room > 0 && <Text dimColor>{"\n"}People</Text>}
-      {people.map((p) => <Text key={p.nick} wrap="truncate" color={colorOf(p.pub)}>  {p.nick}{p.pub === client.owner ? " (host)" : ""}</Text>)}
-      {people.length < client.people.length && room > 0 && <Text dimColor>  +{client.people.length - people.length} more</Text>}
+    <Box flexDirection="column" width={SIDEBAR}>
+      <Edge width={SIDEBAR} color={accent} title="Channels" />
+      <Sides height={most} color={accent}>
+        {channels.slice(from, from + most).map((c) => {
+          const on = c.id === client.active, count = c.unread ? String(c.unread) : "";
+          return (
+            <Text key={c.id} wrap="truncate" bold={on || c.unread > 0} backgroundColor={on ? accent : undefined} color={on ? ON_COLOR : undefined}>
+              {pad(fit(`${c.secret ? "◆" : "#"} ${c.name}`, inner - count.length - 1), inner - count.length)}<Text color={on ? ON_COLOR : c.secret ? PRIVATE_COLOR : LOBBY_COLOR}>{count}</Text>
+            </Text>
+          );
+        })}
+      </Sides>
+      <Edge width={SIDEBAR} color={accent} title="People" join />
+      <Box flexDirection="column" height={room} paddingX={1} overflow="hidden" borderStyle="round" borderTop={false} borderBottom={false} borderColor={accent}>
+        {people.map((p) => {
+          const role = [p.nick === client.opts.nick && p.pub === client.opts.identity.pub && "you", p.pub === client.owner && "host"].filter(Boolean).join(", ");
+          return <Text key={p.nick} wrap="truncate"><Text color={personColor(p.nick, p.pub)}>● </Text>{fit(p.nick, inner - 3 - role.length)}<Text dimColor> {role}</Text></Text>;
+        })}
+        {people.length < client.people.length && room > 0 && <Text dimColor>and {client.people.length - people.length} more</Text>}
+      </Box>
+      <Edge width={SIDEBAR} color={accent} bottom />
     </Box>
   );
 }

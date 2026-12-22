@@ -10,7 +10,7 @@ import { cleanText, isNick, MAX_TEXT } from "./text.ts";
 
 export type Line =
   | { kind: "chat"; id: string; ts: number; nick: string; pub: string; text: string }
-  | { kind: "notice"; id: string; ts: number; text: string };
+  | { kind: "notice"; id: string; ts: number; text: string; tone?: "warn" };
 export type Channel = { id: string; name: string; secret?: string; keys?: ChannelKeys; lines: Line[]; unread: number; ready: boolean };
 export type Status = "connecting" | "online" | "reconnecting" | "ended";
 
@@ -118,8 +118,8 @@ export class Client extends EventEmitter {
     this.changed();
   }
   kick(nick: string) { this.write({ t: "kick", nick }); }
-  notice(text: string, channel = this.current) {
-    this.add(channel, { kind: "notice", id: newId(), ts: Date.now(), text: cleanText(text) });
+  notice(text: string, channel = this.current, tone?: "warn") {
+    this.add(channel, { kind: "notice", id: newId(), ts: Date.now(), text: cleanText(text), tone });
     this.changed();
   }
 
@@ -233,7 +233,7 @@ export class Client extends EventEmitter {
   private meet({ nick, pub }: Person, where: Channel) {
     if (pub === this.opts.identity.pub || this.met.has(nick + pub)) return;
     this.met.add(nick + pub);
-    if (this.opts.remember?.(nick, pub)) this.notice(`Careful: this ${nick} has a different key from the ${nick} you met before. Compare fingerprints with /who.`, where);
+    if (this.opts.remember?.(nick, pub)) this.notice(`Careful: this ${nick} has a different key from the ${nick} you met before. Compare fingerprints with /who.`, where, "warn");
   }
 
   private subbed(ch: string) {
@@ -258,7 +258,7 @@ export class Client extends EventEmitter {
     try {
       if (!isNick(m.nick) || !verifyChat(m.pub, m, m.sig)) throw new Error("bad signature");
       text = cleanText(channel.keys ? openBody(channel.keys, m.id, m.pub, m.body) : m.body).slice(0, MAX_TEXT);
-    } catch { return this.notice("Hid a message that failed its security check.", channel); }
+    } catch { return this.notice("Hid a message that failed its security check.", channel, "warn"); }
     this.seen.add(m.id);
     this.pending.delete(m.id);
     this.meet(m, channel);
@@ -281,7 +281,7 @@ export class Client extends EventEmitter {
     if (!p) return;
     this.pending.delete(id);
     const channel = this.channels.get(p.ch);
-    if (channel) this.notice(reason, channel);
+    if (channel) this.notice(reason, channel, "warn");
     this.emit("rejected", p.text);
   }
 

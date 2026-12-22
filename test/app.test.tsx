@@ -3,30 +3,30 @@ import { BACK, ENTER, LEFT, screen, TAB } from "./screen.tsx";
 
 test("type, edit and send; incoming messages appear", async () => {
   const s = await screen();
-  await s.type("helo", LEFT, "l", ENTER); await s.sees("ana hello");
-  await s.type("👩‍💻x", BACK, BACK, "ok", ENTER); await s.sees("ana ok");
-  s.bob.send("hi \x1b[2Jana"); await s.sees("bob hi ana");
+  await s.type("helo", LEFT, "l", ENTER); await s.sees("▎ hello");
+  await s.type("👩‍💻x", BACK, BACK, "ok", ENTER); await s.sees("▎ ok");
+  s.bob.send("hi \x1b[2Jana"); await s.sees("▎ hi ana");
 });
 test("Enter still sends when it arrives together with the text", async () => {
   const s = await screen();
-  await s.type("all at once\r"); await s.sees("ana all at once");
+  await s.type("all at once\r"); await s.sees("▎ all at once");
 });
 test("private channel, separate drafts, and unread counts", async () => {
   const s = await screen();
-  await s.type("/private plans", ENTER); await s.sees("plans (private) >"); await s.sees("plans#");
+  await s.type("/private plans", ENTER); await s.sees("Message plans"); await s.sees("plans#");
   expect(s.copied[0]).toMatch(/^\/join plans#[\w-]{22}$/);
-  await s.type("for plans only", TAB); await s.sees("lobby >");
+  await s.sees("only people with the code can read this"); await s.type("for plans only", TAB); await s.sees("Everyone in the room can read this");
   expect(s.ui.lastFrame()).not.toContain("for plans only");
-  s.bob.send("psst"); await s.sees("bob psst");
+  s.bob.send("psst"); await s.sees("▎ psst");
   await s.type(TAB); await s.sees("for plans only");
-  s.bob.send("again"); await s.sees("lobby (1)");
+  s.bob.send("again"); await s.sees(/# lobby +1/);
 });
 test("a guest quits at once, a host is asked first", async () => {
   const g = await screen(); await g.type("/quit", ENTER); expect(g.quits()).toBe(1);
   const h = await screen(true);
-  await h.type("\x03"); await h.sees("closes the room"); expect(h.quits()).toBe(0);
-  await h.type("n"); await h.sees("lobby >");
-  await h.type("/quit", ENTER); await h.sees("closes the room"); await h.type("y"); expect(h.quits()).toBe(1);
+  await h.type("\x03"); await h.sees("Close the room"); expect(h.quits()).toBe(0);
+  await h.type("n"); await h.sees("Everyone in the room can read this");
+  await h.type("/quit", ENTER); await h.sees("Close the room"); await h.type("y"); expect(h.quits()).toBe(1);
 });
 test("/code copies the whole invite", async () => {
   const s = await screen();
@@ -37,7 +37,7 @@ test("scrolling back and returning", async () => {
   const s = await screen();
   for (let i = 0; i < 60; i++) s.client.notice(`line-${i}.`);
   await s.sees("line-59."); 
-  await s.type("\x1b[5~"); await s.sees("newer messages below"); expect(s.ui.lastFrame()).not.toContain("line-59.");
+  await s.type("\x1b[5~"); await s.sees("Newer messages below"); expect(s.ui.lastFrame()).not.toContain("line-59.");
   await s.type("\x1b[6~"); await s.sees("line-59.");
 });
 test("unknown commands and codes are explained", async () => {

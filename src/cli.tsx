@@ -9,6 +9,7 @@ import { ChatError, Client } from "./client.ts";
 import { loadIdentity, loadNick, rememberKey, saveNick } from "./config.ts";
 import { formatRoomCode, newSecret, parseRoomCode, tunnelAddress } from "./crypto.ts";
 import { startHost } from "./host.ts";
+import { pickFromMenu, progressBar, style, working } from "./start.tsx";
 import { cleanText, isNick } from "./text.ts";
 import { downloadSize, findCloudflared, installCloudflared, openTunnel, type Tunnel } from "./tunnel.ts";
 
@@ -27,9 +28,11 @@ Type /help inside a room for commands and what is private.`;
 const say = (s: string) => process.stdout.write(s + "\n");
 
 async function ask(question: string): Promise<string> {
+  // A closed Ink screen leaves the keyboard "unreferenced", and Node would quit instead of waiting for an answer.
+  process.stdin.ref();
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   rl.on("SIGINT", () => { rl.close(); say(""); process.exit(130); });
-  try { return (await rl.question(question)).trim(); }
+  try { return (await rl.question(style.question(question))).trim(); }
   finally {
     rl.close();
     // Closing pauses the keyboard a moment later. Without this wait, a chat screen opened next gets no keys.
@@ -37,11 +40,11 @@ async function ask(question: string): Promise<string> {
   }
 }
 async function askNick(why = ""): Promise<string> {
-  if (why) say(why);
+  if (why) say(style.warn(why));
   for (;;) {
-    const nick = await ask("Your nickname: ");
+    const nick = await ask("Pick a nickname: ");
     if (isNick(nick)) return nick;
-    say("Use 1 to 20 letters, digits, - or _.");
+    say(style.warn("Use 1 to 20 letters, digits, - or _."));
   }
 }
 async function chooseNick(flag?: string): Promise<string> {
@@ -71,13 +74,14 @@ async function getCloudflared(): Promise<string> {
   if (found) return found;
   const mb = downloadSize();
   if (mb) {
-    say(`Hosting uses cloudflared, Cloudflare's free tunnel program (${mb} MB, downloaded once from github.com/cloudflare).`);
-    say("By using it you accept Cloudflare's terms: https://www.cloudflare.com/website-terms/");
+    say(style.info(`Hosting uses cloudflared, Cloudflare's free tunnel program (${mb} MB, downloaded once from github.com/cloudflare).`));
+    say(style.info(style.dim("By using it you accept Cloudflare's terms: https://www.cloudflare.com/website-terms/")));
     if (!/^(y|yes)?$/i.test(await ask("Download it now? [Y/n] "))) throw new Error("No problem. You can still host for people on your network with: zchat host --local");
   }
   let last = -1;
-  const bin = await installCloudflared((p) => { if (p !== last && process.stdout.isTTY) process.stdout.write(`\rDownloading ${(last = p)}%`); });
+  const bin = await installCloudflared((p) => { if (p !== last) progressBar("Downloading", (last = p)); });
   say("");
+  say(style.done("Downloaded and checked"));
   return bin;
 }
 
@@ -100,18 +104,17 @@ async function hostRoom(name: string, local: boolean, nickFlag?: string) {
   const lobby = () => client.channels.get("lobby")!;
   try {
     if (bin) {
-      say("Opening a tunnel. This can take up to a minute...");
-      tunnel = await openTunnel(bin, host.port, {
+      tunnel = await working("Opening your room to the internet. This can take a minute.", openTunnel(bin, host.port, {
         address(url) {
           const first = !code;
           code = formatRoomCode(tunnelAddress(url), secret);
-          if (!first) client.notice("The tunnel is back at a new address, so the old code no longer works. Type /invite for the new one.", lobby());
+          if (!first) client.notice("The tunnel is back at a new address, so the old code no longer works. Type /invite for the new one.", lobby(), "warn");
         },
-        lost: () => client.notice("The tunnel closed, so people outside have lost the room. Opening a new one...", lobby()),
-      });
+        lost: () => client.notice("The tunnel closed, so people outside have lost the room. Opening a new one...", lobby(), "warn"),
+      }));
     } else code = formatRoomCode(`${await lanAddress()}:${host.port}`, secret);
     await client.connect();
-    say(`\nYour room is open. Send people this command:\n\n  npx zchat-cli join ${code}\n\nAnyone with this code can join.`);
+    say(style.invite(`npx zchat-cli join ${code}`));
     await ask("Press Enter to go in. ");
     client.notice("Your room is open. Type /invite to see the code again.", lobby());
     await chat(client, () => code, () => {});
@@ -123,7 +126,7 @@ async function hostRoom(name: string, local: boolean, nickFlag?: string) {
     tunnel?.stop();
     client.close();
   }
-  say("Room closed.");
+  say(style.done("Room closed."));
 }
 
 async function joinRoom(given: string | undefined, nickFlag?: string) {
@@ -133,33 +136,24 @@ async function joinRoom(given: string | undefined, nickFlag?: string) {
   if (!target) throw new Error("That doesn't look like a room code. Codes look like some-words-here#secret.");
   const identity = loadIdentity();
   let nick = await chooseNick(nickFlag);
-  say("Joining...");
   for (;;) {
     const client = new Client({ ...target, nick, identity, remember: rememberKey });
-    try { await client.connect(); }
+    try { await working("Joining", client.connect()); }
     catch (e) {
       if (!(e instanceof ChatError) || e.code !== "nick-taken") throw e;
       nick = await askNick(e.message);
       continue;
     }
     await chat(client, () => code.trim(), () => client.close());
-    say(client.endReason);
+    say(style.info(client.endReason));
     return;
   }
 }
 
 async function startMenu(nickFlag?: string) {
-  say(`zchat: chat from your terminal
-
-  1  Start a room and invite people
-  2  Join a room with an invite
-  3  Start a room for this network only (no download)
-`);
-  for (;;) {
-    const choice = await ask("Choose 1, 2 or 3: ");
-    if (choice === "1" || choice === "3") return hostRoom("", choice === "3", nickFlag);
-    if (choice === "2") return joinRoom(undefined, nickFlag);
-  }
+  const choice = await pickFromMenu();
+  if (choice === "host" || choice === "local") return hostRoom("", choice === "local", nickFlag);
+  if (choice === "join") return joinRoom(undefined, nickFlag);
 }
 
 async function main() {
@@ -178,4 +172,4 @@ async function main() {
   else await joinRoom(rest[0], values.nick);
 }
 
-main().then(() => process.exit(0), (e) => { process.stderr.write(`${(e as Error).message}\n`); process.exit(1); });
+main().then(() => process.exit(0), (e) => { process.stderr.write(`${style.warn((e as Error).message)}\n`); process.exit(1); });

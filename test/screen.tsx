@@ -19,8 +19,9 @@ export async function screen(asHost = false) {
   const ui = render(<App client={client} roomCode={() => "addr#" + secret} copy={(t) => copied.push(t)} onQuit={() => quits++} />);
   cleanup.push(() => host.close(), () => { client.close(); bob.close(); }, () => ui.unmount());
   const type = async (...keys: string[]) => { for (const k of keys) { ui.stdin.write(k); await Bun.sleep(25); } };
-  const sees = async (s: string) => { const end = Date.now() + 3000; while (!ui.lastFrame()!.includes(s)) { if (Date.now() > end) throw new Error(`never saw "${s}" in:\n${ui.lastFrame()}`); await Bun.sleep(10); } };
-  await sees("lobby >"); await Bun.sleep(50);
+  const has = (s: string | RegExp) => typeof s === "string" ? ui.lastFrame()!.includes(s) : s.test(ui.lastFrame()!);
+  const sees = async (s: string | RegExp) => { const end = Date.now() + 3000; while (!has(s)) { if (Date.now() > end) throw new Error(`never saw "${s}" in:\n${ui.lastFrame()}`); await Bun.sleep(10); } };
+  await sees("Message #lobby"); await Bun.sleep(50);
   return { ui, client, bob, type, sees, quits: () => quits, copied, secret };
 }
 export const ENTER = "\r", TAB = "\t", LEFT = "\x1b[D", BACK = "\x7f";
