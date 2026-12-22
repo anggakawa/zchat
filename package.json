@@ -1,0 +1,44 @@
+{
+  "name": "zchat-cli",
+  "version": "0.1.0",
+  "description": "Chat from your terminal. Anyone can host a room; private channels are end-to-end encrypted.",
+  "type": "module",
+  "bin": {
+    "zchat": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "bun build src/cli.tsx --target=node --packages=external --outdir=dist",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "prepack": "npm run build"
+  },
+  "keywords": [
+    "chat",
+    "terminal",
+    "cli",
+    "e2ee",
+    "tui"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "ink": "8.0.0",
+    "react": "19.3.1",
+    "wrap-ansi": "11.0.0",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/ws": "8.18.2",
+    "bun": "1.5.0",
+    "ink-testing-library": "4.0.0",
+    "typescript": "7.1.2"
+  }
+}
