@@ -1,6 +1,6 @@
 # zchat design
 
-Status: waiting for approval
+Status: approved and built
 
 ## Intent
 

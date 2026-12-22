@@ -1,0 +1,80 @@
+# zchat
+
+Chat with people without leaving your terminal. Anyone can host a room, like hosting a game. There is no account and no central server.
+
+Needs [Node.js](https://nodejs.org) 22 or later.
+
+## Start a room
+
+```
+npx zchat-cli host
+```
+
+zchat opens a free Cloudflare tunnel and shows a command to send to your friends:
+
+```
+npx zchat-cli join some-random-words#kX3...
+```
+
+The room lasts as long as you keep it open. Next time you host, you get a new code.
+
+The first time you host, zchat asks before downloading `cloudflared`, Cloudflare's tunnel program (20 to 56 MB). People who join don't need it.
+
+To host only for people on the same network, with no tunnel:
+
+```
+npx zchat-cli host --local
+```
+
+Prefer a permanent command? Run `npm install -g zchat-cli`, then use `zchat host` and `zchat join`.
+
+## In a room
+
+| Command | What it does |
+|---|---|
+| `/private <name>` | Make a private channel and get its code |
+| `/join <code>` | Join a private channel |
+| `/code` | Show the code for the current channel |
+| `/who` | List people and their key fingerprints |
+| `/leave` | Leave a private channel |
+| `/kick <nick>` | Remove someone (host only) |
+| `/quit` | Leave the room |
+
+`/code` and `/private` also copy the code to your clipboard in terminals that support it.
+
+Tab switches channels. Page Up and Page Down scroll.
+
+## What is private
+
+Messages are encrypted on your computer before they are sent.
+
+| | Can read `#lobby` | Can read private channels |
+|---|---|---|
+| People in the room | Yes | Only with the channel's code |
+| The host | Yes | Only with the channel's code |
+| Cloudflare | No | No |
+
+Know the limits:
+
+- Anyone with a code can read that channel, including the last 200 messages. A code can't be cancelled. To shut someone out, make a new channel or room.
+- Someone who records a private channel's encrypted messages and later gets its code can read them.
+- The host can see who is connected and when they send, and can hide or delay messages.
+- Cloudflare can see IP addresses and timing.
+- A nickname proves nothing by itself. Compare `/who` fingerprints over a call or in person. zchat warns you when a nickname you know shows up with a different key.
+- A code typed as part of a command stays in your shell history. Run `zchat join` on its own to be asked for it instead.
+- zchat has not had an independent security audit.
+
+Cloudflare offers these tunnels for testing and development, with no uptime guarantee. If a tunnel drops, zchat opens a new one and gives the host a new code.
+
+Your key and nickname are stored in `.zchat` in your home folder. Messages are never written to disk.
+
+## Development
+
+```
+npm install
+npm test
+npm run typecheck
+npm run check:tunnel   # chats through a real tunnel
+```
+
+MIT licensed.
