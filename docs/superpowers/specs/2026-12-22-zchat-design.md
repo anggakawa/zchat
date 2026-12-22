@@ -15,7 +15,7 @@ Programmers can chat with people without leaving the terminal. Installing takes 
 
 ## Non-goals for version one
 
-Public room list, direct messages, files, voice, saved history, moving a room to another host, removing one person from a private channel.
+Public room list, direct messages, files, voice, moving a room to another host, removing one person from a private channel.
 
 ## What would make it a failure
 
@@ -98,11 +98,15 @@ Show the room code only after the public address answers. If the tunnel process 
 ## Limits and safety
 
 - 100 people per room, 50 channels, 4,000 characters per message, 32 KB per frame.
-- 200 messages of history per channel, in the host's memory only.
+- 200 messages of history per channel, in the host's memory. It reaches disk only when the host picks "Save and close".
 - 5 messages per second per person, with bursts of 10. Handshakes time out after 10 seconds.
 - Nicknames are 1 to 20 letters, digits, `-` or `_`, unique within a room.
 - Control characters and terminal escape sequences are stripped before display.
 - `/kick` blocks that identity until the room closes. Someone with the code can return under a new identity; the lasting fix is a new room.
+
+## Saved rooms
+
+The host chooses save, delete or stay when closing. A save keeps the room name, history, blocked people and the codes of private channels the host was in. Other private channels stay encrypted. A continued room gets a new secret and address, and everyone who joins is told it was continued. Crashes and closed windows save nothing.
 
 ## When things go wrong
 

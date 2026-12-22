@@ -18,7 +18,7 @@ export type ClientMessage =
 export type ErrorCode = "nick-taken" | "room-full" | "kicked" | "no-channel" | "too-many-channels" | "too-fast" | "not-owner" | "no-person" | "bad-message";
 
 export type HostMessage =
-  | { t: "welcome"; room: string; owner: string }
+  | { t: "welcome"; room: string; owner: string; continued?: number }
   | { t: "people"; people: Person[] }
   | { t: "subbed"; ch: string }
   | Chat

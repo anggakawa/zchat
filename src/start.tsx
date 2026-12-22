@@ -2,49 +2,78 @@ import chalk from "chalk";
 import { Box, render, Text, useApp, useInput } from "ink";
 import { useRef, useState } from "react";
 import { Logo } from "./app.tsx";
-import { LOBBY_COLOR, ON_COLOR, PRIVATE_COLOR, WARN_COLOR } from "./theme.ts";
+import { deleteRoom, listRooms, savedWhen, type SavedRoom } from "./saves.ts";
+import { fit, LOBBY_COLOR, ON_COLOR, pad, PRIVATE_COLOR, WARN_COLOR } from "./theme.ts";
 
-export type Choice = "host" | "join" | "local" | "quit";
-const CHOICES: { id: Choice; label: string; help: string }[] = [
-  { id: "host", label: "Start a room", help: "Invite people anywhere" },
-  { id: "join", label: "Join a room", help: "Paste an invite you were sent" },
-  { id: "local", label: "Start a room on this network", help: "For people on the same Wi-Fi, no download" },
-  { id: "quit", label: "Quit", help: "" },
+export type Choice = { id: "host" | "join" | "local" | "quit" } | { id: "continue"; room: SavedRoom };
+type Item = { choice: Choice; label: string; help: string };
+const CHOICES: Item[] = [
+  { choice: { id: "host" }, label: "Start a room", help: "Invite people anywhere" },
+  { choice: { id: "join" }, label: "Join a room", help: "Paste an invite you were sent" },
+  { choice: { id: "local" }, label: "Start a room on this network", help: "For people on the same Wi-Fi, no download" },
+  { choice: { id: "quit" }, label: "Quit", help: "" },
 ];
+const SHOWN = 5;
 
-function StartMenu({ onPick }: { onPick(c: Choice): void }) {
+export function StartMenu({ list, onDelete, onPick }: { list(): { rooms: SavedRoom[]; damaged: number }; onDelete(id: string): void; onPick(c: Choice): void }) {
   const { exit } = useApp();
-  const [at, setAt] = useState(0);
-  const now = useRef(0);
-  const move = (to: number) => { now.current = (to + CHOICES.length) % CHOICES.length; setAt(now.current); };
+  const [saved, setSaved] = useState(list);
+  // A ref as well as a render, so keys pressed quickly all count.
+  const now = useRef({ at: 0, deleting: false });
+  const [, refresh] = useState(0);
+  const items: Item[] = [
+    ...saved.rooms.slice(0, SHOWN).map((room): Item => ({
+      choice: { id: "continue", room },
+      label: `Continue ${room.name}`,
+      help: `${room.channels.length} ${room.channels.length === 1 ? "channel" : "channels"}, saved ${savedWhen(room.savedAt)}`,
+    })),
+    ...CHOICES,
+  ];
+  const set = (at: number, deleting = false) => { now.current = { at: (at + items.length) % items.length, deleting }; refresh((n) => n + 1); };
   const pick = (c: Choice) => { onPick(c); exit(); };
   useInput((input, key) => {
-    if (key.upArrow) move(now.current - 1);
-    else if (key.downArrow || key.tab) move(now.current + 1);
-    else if (key.return) pick(CHOICES[now.current]!.id);
-    else if (key.escape || input === "q" || (key.ctrl && input === "c")) pick("quit");
-    else if (CHOICES[Number(input) - 1]) pick(CHOICES[Number(input) - 1]!.id);
+    const { at, deleting } = now.current;
+    const current = items[at]!.choice;
+    if (key.ctrl && input === "c") return pick({ id: "quit" });
+    if (deleting) {
+      if (input === "d" && current.id === "continue") { onDelete(current.room.id); setSaved(list()); return set(0); }
+      return set(at);
+    }
+    if (key.upArrow) set(at - 1);
+    else if (key.downArrow || key.tab) set(at + 1);
+    else if (key.return) pick(current);
+    else if (key.escape || input === "q") pick({ id: "quit" });
+    else if (input === "d" && current.id === "continue") set(at, true);
+    else if (/^[1-9]$/.test(input) && items[Number(input) - 1]) pick(items[Number(input) - 1]!.choice);
   });
+  const { at, deleting } = now.current;
+  const onRoom = items[at]?.choice.id === "continue";
   return (
     <Box flexDirection="column" paddingX={2} paddingY={1}>
       <Logo />
       <Text dimColor>Chat from your terminal</Text>
       <Text> </Text>
-      {CHOICES.map((c, i) => (
-        <Text key={c.id} wrap="truncate">
-          <Text bold={i === at} backgroundColor={i === at ? LOBBY_COLOR : undefined} color={i === at ? ON_COLOR : undefined}> {c.label.padEnd(30)}</Text>
-          <Text dimColor>  {c.help}</Text>
-        </Text>
-      ))}
+      {items.map((c, n) => {
+        const color = n !== at ? undefined : deleting ? WARN_COLOR : LOBBY_COLOR;
+        return (
+          <Text key={c.choice.id === "continue" ? c.choice.room.id : c.choice.id} wrap="truncate">
+            <Text bold={n === at} backgroundColor={color} color={color && ON_COLOR}> {pad(fit(c.label, 34), 34)}</Text>
+            <Text dimColor>  {c.help}</Text>
+          </Text>
+        );
+      })}
       <Text> </Text>
-      <Text dimColor>Up/Down choose   Enter pick</Text>
+      {deleting
+        ? <Text color={WARN_COLOR}>Delete this saved room for good? Press d again to delete, any other key to keep it.</Text>
+        : <Text dimColor>Up/Down choose   Enter pick{onRoom ? "   d delete saved room" : ""}</Text>}
+      {saved.damaged > 0 && <Text color={WARN_COLOR}>{saved.damaged} saved {saved.damaged === 1 ? "room is" : "rooms are"} damaged and can't be opened. Look in the rooms folder inside .zchat.</Text>}
     </Box>
   );
 }
 
 export async function pickFromMenu(): Promise<Choice> {
-  let choice: Choice = "quit";
-  await render(<StartMenu onPick={(c) => { choice = c; }} />, { exitOnCtrlC: false }).waitUntilExit();
+  let choice: Choice = { id: "quit" };
+  await render(<StartMenu list={listRooms} onDelete={deleteRoom} onPick={(c) => { choice = c; }} />, { exitOnCtrlC: false }).waitUntilExit();
   // Let the terminal finish handing the keyboard back before the next prompt opens.
   await new Promise((r) => setTimeout(r, 10));
   return choice;
@@ -74,5 +103,5 @@ export const style = {
   info: (s: string) => `  ${s.replace(/\n/g, "\n  ")}`,
   dim: (s: string) => chalk.dim(s),
   /** The command sits on its own line with no border, so selecting it copies cleanly. */
-  invite: (command: string) => `\n  ${chalk.bold("Your room is open.")} Send people this command:\n\n${chalk.hex(PRIVATE_COLOR).bold(command)}\n\n  ${chalk.dim("Anyone with this code can join. Keep this window open: closing it closes the room.")}\n`,
+  invite: (command: string) => `\n  ${chalk.bold("Your room is open.")} Send people this command:\n\n${chalk.hex(PRIVATE_COLOR).bold(command)}\n\n  ${chalk.dim("Anyone with this code can join. Keep this window open: closing it closes the room without saving.")}\n`,
 };

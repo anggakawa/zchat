@@ -34,6 +34,7 @@ What's private
 #lobby is encrypted between you and the host, and the host can read it.
 Private channels can be read only by people with the code, including anyone who gets it later. A code can't be cancelled, so make a new channel instead.
 The host can still see who is connected and when they send. Cloudflare can see IP addresses and timing.
+When closing a room, the host can save its messages on their computer and continue it later. You'll see a notice if a room was continued.
 A nickname proves nothing by itself. Compare fingerprints from /who over a call or in person.
 zchat has not had an independent security audit.`;
 

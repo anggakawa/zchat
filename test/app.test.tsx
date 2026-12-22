@@ -21,12 +21,15 @@ test("private channel, separate drafts, and unread counts", async () => {
   await s.type(TAB); await s.sees("for plans only");
   s.bob.send("again"); await s.sees(/# lobby +1/);
 });
-test("a guest quits at once, a host is asked first", async () => {
-  const g = await screen(); await g.type("/quit", ENTER); expect(g.quits()).toBe(1);
+test("a guest quits at once; a host chooses whether to save", async () => {
+  const DOWN = "\x1b[B", CTRL_C = "\x03";
+  const g = await screen(); await g.type("/quit", ENTER); expect(g.quits).toEqual(["close"]);
   const h = await screen(true);
-  await h.type("\x03"); await h.sees("Close the room"); expect(h.quits()).toBe(0);
-  await h.type("n"); await h.sees("Everyone in the room can read this");
-  await h.type("/quit", ENTER); await h.sees("Close the room"); await h.type("y"); expect(h.quits()).toBe(1);
+  await h.type(CTRL_C); await h.sees("Save and close"); await h.type("y", "n"); expect(h.quits).toEqual([]);
+  await h.type(DOWN, DOWN, ENTER); await h.sees("Everyone in the room can read this"); expect(h.quits).toEqual([]);
+  h.failWith("Couldn't save"); await h.type("/quit", ENTER); await h.sees("Close and delete"); await h.type(ENTER); await h.sees("Couldn't save");
+  h.failWith(); await h.type("/quit", ENTER); await h.sees("Close and delete"); await h.type(DOWN, ENTER);
+  expect(h.quits).toEqual(["save", "delete"]);
 });
 test("/code copies the whole invite", async () => {
   const s = await screen();

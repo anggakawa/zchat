@@ -16,7 +16,7 @@ zchat opens a free Cloudflare tunnel and shows a command to send to your friends
 npx zchat-cli join some-random-words#kX3...
 ```
 
-The room lasts as long as you keep it open. Next time you host, you get a new code.
+The room lasts as long as you keep it open. When you quit, you can save it and pick it from the menu next time to continue with the same messages. Cloudflare gives a new address each time, so people need a new invite. Private channel codes keep working.
 
 The first time you host, zchat asks before downloading `cloudflared`, Cloudflare's tunnel program (20 to 56 MB). People who join don't need it.
 
@@ -63,6 +63,7 @@ Know the limits:
 - Anyone with a code can read that channel, including the last 200 messages. A code can't be cancelled. To shut someone out, make a new channel or room.
 - Someone who records a private channel's encrypted messages and later gets its code can read them.
 - The host can see who is connected and when they send, and can hide or delay messages.
+- The host can save the room and continue it later. Everyone who joins a continued room is told.
 - Cloudflare can see IP addresses and timing.
 - A nickname proves nothing by itself. Compare `/who` fingerprints over a call or in person. zchat warns you when a nickname you know shows up with a different key.
 - A code typed as part of a command stays in your shell history. Run `zchat join` on its own to be asked for it instead.
@@ -70,7 +71,7 @@ Know the limits:
 
 Cloudflare offers these tunnels for testing and development, with no uptime guarantee. If a tunnel drops, zchat opens a new one and gives the host a new code.
 
-Your key and nickname are stored in `.zchat` in your home folder. Messages are never written to disk.
+Your key and nickname are stored in `.zchat` in your home folder. Messages are written to disk only when a host picks "Save and close". The save holds the last 200 messages per channel. Anyone who can open that folder can read the lobby and the private channels the host was in; other private channels stay encrypted. To delete a save, highlight it in the menu and press d.
 
 ## Development
 

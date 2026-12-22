@@ -9,14 +9,26 @@ export type Member = {
 };
 type Channel = { members: Set<Member>; history: Chat[] };
 
+export type RoomState = { name: string; channels: { id: string; history: Chat[] }[]; blocked: string[] };
+
 /** The rules of a room. Private channel bodies pass through here as ciphertext. */
 export class Room {
   members = new Set<Member>();
   now = Date.now;
+  /** When this room was saved, if it was continued from a save. */
+  readonly continued?: number;
   private channels = new Map<string, Channel>([[LOBBY, { members: new Set(), history: [] }]]);
   private blocked = new Set<string>();
 
-  constructor(readonly name: string, readonly owner: string) {}
+  constructor(readonly name: string, readonly owner: string, saved?: RoomState & { savedAt: number }) {
+    this.continued = saved?.savedAt;
+    for (const c of saved?.channels ?? []) this.channels.set(c.id, { members: new Set(), history: c.history.slice(-MAX_HISTORY) });
+    for (const pub of saved?.blocked ?? []) this.blocked.add(pub);
+  }
+
+  snapshot(): RoomState {
+    return { name: this.name, channels: [...this.channels].map(([id, c]) => ({ id, history: [...c.history] })), blocked: [...this.blocked] };
+  }
 
   join(nick: string, pub: string, session: string, send: Member["send"], close: Member["close"]): Member | ErrorCode {
     if (this.blocked.has(pub)) return "kicked";
@@ -27,7 +39,7 @@ export class Room {
     if (this.members.size >= MAX_PEOPLE) return "room-full";
     const member: Member = { nick, pub, session, send, close, tokens: BURST, refilled: this.now() };
     this.members.add(member);
-    send({ t: "welcome", room: this.name, owner: this.owner });
+    send({ t: "welcome", room: this.name, owner: this.owner, continued: this.continued });
     this.announce();
     this.subscribe(member, LOBBY, false);
     return member;

@@ -3,17 +3,17 @@ import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import { deriveTransport, newHello, parseHello, verifyJoin, type Transport } from "./crypto.ts";
 import { MAX_FRAME, parseClientMessage, type HostMessage } from "./protocol.ts";
-import { Room, type Member } from "./room.ts";
+import { Room, type Member, type RoomState } from "./room.ts";
 
-export const CLOSE = { badCode: 4001, refused: 4002, kicked: 4003, roomClosed: 4005 } as const;
+export const CLOSE = { badCode: 4001, refused: 4002, kicked: 4003, roomClosed: 4005, roomSaved: 4006 } as const;
 export const GREETING = "zchat room";
 
 const HANDSHAKE_MS = 10_000, PING_MS = 25_000, DEAD_MS = 75_000, MAX_SOCKETS = 200, MAX_BACKLOG = 16 * 1024 * 1024;
 
-export type Host = { port: number; room: Room; close(): Promise<void> };
+export type Host = { port: number; room: Room; close(saved?: boolean): Promise<void> };
 
-export async function startHost(opts: { name: string; secret: string; owner: string; lan?: boolean }): Promise<Host> {
-  const room = new Room(opts.name, opts.owner);
+export async function startHost(opts: { name: string; secret: string; owner: string; lan?: boolean; saved?: RoomState & { savedAt: number } }): Promise<Host> {
+  const room = new Room(opts.name, opts.owner, opts.saved);
   const http = createServer((_req, res) => { res.setHeader("content-type", "text/plain"); res.end(GREETING); });
   const wss = new WebSocketServer({ server: http, maxPayload: MAX_FRAME, perMessageDeflate: false });
   const sockets = new Set<WebSocket>();
@@ -31,8 +31,8 @@ export async function startHost(opts: { name: string; secret: string; owner: str
   return {
     port: (http.address() as AddressInfo).port,
     room,
-    async close() {
-      for (const ws of sockets) ws.close(CLOSE.roomClosed);
+    async close(saved = false) {
+      for (const ws of sockets) ws.close(saved ? CLOSE.roomSaved : CLOSE.roomClosed);
       await new Promise((r) => setTimeout(r, 300));
       for (const ws of sockets) ws.terminate();
       wss.close();

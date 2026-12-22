@@ -6,6 +6,7 @@ import {
 } from "./crypto.ts";
 import { CLOSE } from "./host.ts";
 import { LOBBY, type Chat, type ClientMessage, type ErrorCode, type HostMessage, type Person } from "./protocol.ts";
+import { savedWhen } from "./saves.ts";
 import { cleanText, isNick, MAX_TEXT } from "./text.ts";
 
 export type Line =
@@ -53,6 +54,7 @@ export class Client extends EventEmitter {
   private transport?: Transport;
   private session = newId();
   private seen = new Set<string>();
+  private continued?: number;
   private met = new Set<string>();
   private pending = new Map<string, { ch: string; text: string; conn: number }>();
   private waiting = new Map<string, { resolve(): void; reject(e: Error): void }>();
@@ -103,6 +105,11 @@ export class Client extends EventEmitter {
     const parsed = parseChannelCode(code);
     if (!parsed) throw new ChatError("That doesn't look like a channel code. Codes look like name#secret.");
     await this.enter(parsed.name, parsed.secret, false);
+  }
+  /** Goes back into private channels from a saved room. */
+  async restore(channels: { name: string; secret: string }[]) {
+    for (const c of channels) await this.enter(c.name, c.secret, true);
+    this.select(LOBBY);
   }
   leaveChannel(id: string) {
     if (id === LOBBY || !this.channels.delete(id)) return;
@@ -167,6 +174,7 @@ export class Client extends EventEmitter {
     if (code === CLOSE.badCode) return this.end("That room code is wrong. Check that you copied all of it.", "bad-code");
     if (code === CLOSE.kicked) return this.end(REASONS.kicked, "kicked");
     if (code === CLOSE.roomClosed) return this.end("The host closed the room.");
+    if (code === CLOSE.roomSaved) return this.end("The host closed the room and saved its messages to continue later. You'll need a new invite.");
     for (const w of this.waiting.values()) w.reject(new ChatError("The connection dropped. Try again."));
     this.waiting.clear();
     if (this.firstConnect) return this.end("Couldn't reach that room. The host may have closed it.");
@@ -207,6 +215,7 @@ export class Client extends EventEmitter {
       case "welcome":
         this.room = cleanText(String(m.room)).replace(/\n/g, " ").slice(0, 40);
         this.owner = String(m.owner);
+        this.continued = Number.isFinite(m.continued) ? m.continued : undefined;
         for (const c of this.channels.values()) if (c.id !== LOBBY) this.write({ t: "sub", ch: c.id, create: true });
         return;
       case "people": return this.updatePeople(m.people);
@@ -245,6 +254,7 @@ export class Client extends EventEmitter {
     this.waiting.delete(ch);
     if (ch === LOBBY) {
       this.status = "online";
+      if (this.firstConnect && this.continued) this.notice(`The host continued this room from a save made ${savedWhen(this.continued)}. Earlier messages come from it.`, channel);
       this.firstConnect?.resolve();
       this.firstConnect = undefined;
     }

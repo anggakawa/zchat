@@ -2,7 +2,7 @@ import wrapAnsi from "wrap-ansi";
 import type { Line } from "./client.ts";
 import { personColor } from "./theme.ts";
 
-export type Row = { key: string; kind: "gap" | "name" | "text" | "notice" | "code" | "warn"; text: string; color?: string; time?: string; you?: boolean };
+export type Row = { key: string; kind: "gap" | "name" | "text" | "notice" | "code" | "warn" | "day"; text: string; color?: string; time?: string; you?: boolean };
 
 const SAME_GROUP_MS = 5 * 60_000;
 const cache = new WeakMap<Line, { tag: string; rows: Row[] }>();
@@ -12,6 +12,8 @@ function clock(ts: number) {
   return Number.isNaN(d.getTime()) ? "--:--" : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+const day = (ts: number) => { const d = new Date(ts); return Number.isNaN(d.getTime()) ? "Unknown date" : d.toLocaleDateString("en", { weekday: "short", day: "numeric", month: "short" }); };
+
 /** Turns messages into screen rows. Messages one person sends in a row share a single name line. */
 export function layout(lines: Line[], width: number, me: { nick: string; pub: string }): Row[] {
   return lines.flatMap((line, i) => {
@@ -19,17 +21,20 @@ export function layout(lines: Line[], width: number, me: { nick: string; pub: st
     const joined = !!prev && (line.kind === "chat"
       ? prev.kind === "chat" && prev.pub === line.pub && prev.nick === line.nick && Math.abs(line.ts - prev.ts) < SAME_GROUP_MS
       : prev.kind === "notice" && !line.text.includes("\n") && !prev.text.includes("\n"));
-    const tag = `${width} ${joined} ${!prev}`;
+    // Saved rooms can hold older messages, so mark where the day changes.
+    const newDay = line.kind === "chat" && day(line.ts) !== (prev ? day(prev.ts) : day(Date.now()));
+    const tag = `${width} ${joined} ${!prev} ${newDay}`;
     const hit = cache.get(line);
     if (hit?.tag === tag) return hit.rows;
     const rows: Row[] = [];
-    if (prev && !joined) rows.push({ key: line.id + "gap", kind: "gap", text: "" });
+    if (newDay) rows.push({ key: line.id + "day", kind: "day", text: day(line.ts) });
+    if (prev && !joined && !newDay) rows.push({ key: line.id + "gap", kind: "gap", text: "" });
     // Keeps indentation people typed, but drops the space left over where a long line was broken.
     const wrap = (s: string, w: number) => s.split("\n").flatMap((part) =>
       wrapAnsi(part, Math.max(8, w), { hard: true, trim: false }).split("\n").map((row, n) => (n ? row.replace(/^ /, "") : row)));
     if (line.kind === "chat") {
       const color = personColor(line.nick, line.pub);
-      if (!joined) rows.push({ key: line.id + "name", kind: "name", text: line.nick, color, time: clock(line.ts), you: line.nick === me.nick && line.pub === me.pub });
+      if (!joined || newDay) rows.push({ key: line.id + "name", kind: "name", text: line.nick, color, time: clock(line.ts), you: line.nick === me.nick && line.pub === me.pub });
       wrap(line.text, width - 2).forEach((text, n) => rows.push({ key: line.id + n, kind: "text", text, color }));
     } else {
       let n = 0;

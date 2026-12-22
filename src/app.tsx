@@ -8,6 +8,14 @@ import { layout, type Row } from "./rows.ts";
 import { cleanText, MAX_TEXT } from "./text.ts";
 import { fit, LOBBY_COLOR, LOGO, ON_COLOR, pad, personColor, PRIVATE_COLOR, split, WARN_COLOR } from "./theme.ts";
 
+/** How someone leaves. "close" ends the room but leaves any earlier save alone. */
+export type Leaving = "save" | "delete" | "close";
+const CLOSING: { how: Leaving | null; label: string; help: string }[] = [
+  { how: "save", label: "Save and close", help: "Keep the messages on this computer to continue later" },
+  { how: "delete", label: "Close and delete", help: "Nothing is kept, including any earlier save" },
+  { how: null, label: "Stay", help: "" },
+];
+
 type Draft = { text: string; at: number };
 
 const SIDEBAR = 26, WIDE = 74, TALL = 15;
@@ -23,7 +31,7 @@ function visibleDraft({ text, at }: Draft, width: number) {
   return { left, cursor, right };
 }
 
-export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCode: () => string; copy(text: string): void; onQuit(): void }) {
+export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCode: () => string; copy(text: string): void; onQuit(how: Leaving): string | void }) {
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const { columns, rows: height } = useWindowSize();
   const { exit } = useApp();
@@ -40,10 +48,15 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
     const { text, at } = draft(), add = cleanText(raw);
     edit(text.slice(0, at) + add + text.slice(at), at + add.length);
   };
-  const quit = () => { onQuit(); exit(); };
+  const quit = (how: Leaving) => {
+    confirming.current = false;
+    const problem = onQuit(how);
+    if (problem) client.notice(problem, client.current, "warn"); else exit();
+  };
   const askToQuit = () => {
-    if (!client.isOwner || confirming.current) return quit();
+    if (!client.isOwner || confirming.current) return quit("close");
     confirming.current = true;
+    picked.current = 0;
     refresh();
   };
 
@@ -59,7 +72,8 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   const tall = height >= TALL;
   const wide = tall && columns >= WIDE;
   const pane = wide ? columns - SIDEBAR : columns;
-  const menu = confirming.current ? [] : suggest(draft().text, client.isOwner);
+  const menu = confirming.current ? CLOSING.map((c) => ({ title: c.label, help: c.help }))
+    : suggest(draft().text, client.isOwner).map((c) => ({ title: usage(c), help: c.help }));
   const chrome = tall ? 7 : 4;
   const menuRows = Math.max(0, Math.min(menu.length, height - chrome - 3));
   const menuStart = Math.max(0, picked.current - menuRows + 1);
@@ -102,9 +116,11 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   useInput((input, key) => {
     if (key.ctrl && input === "c") return askToQuit();
     if (confirming.current) {
-      if (input.toLowerCase() === "y") return quit();
-      confirming.current = false;
-      return refresh();
+      if (key.upArrow || key.downArrow || key.tab) { picked.current = (picked.current + (key.upArrow ? -1 : 1) + CLOSING.length) % CLOSING.length; return refresh(); }
+      const how = key.return ? CLOSING[picked.current]!.how : null;
+      if (how) return quit(how);
+      if (key.return || key.escape) { confirming.current = false; picked.current = 0; refresh(); }
+      return;
     }
     const { text, at } = draft();
     const back = split(text.slice(0, at)).at(-1)?.length ?? 0, ahead = split(text.slice(at))[0]?.length ?? 0;
@@ -180,13 +196,13 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
         {menu.slice(menuStart, menuStart + menuRows).map((c, i) => {
           const on = menuStart + i === picked.current;
           return (
-            <Text key={c.name} wrap="truncate" backgroundColor={on ? accent : undefined} color={on ? ON_COLOR : undefined}>
-              <Text bold> {usage(c).padEnd(16)}</Text>{pad(fit(` ${c.help}`, columns - 21), columns - 21)}
+            <Text key={c.title} wrap="truncate" backgroundColor={on ? accent : undefined} color={on ? ON_COLOR : undefined}>
+              <Text bold> {c.title.padEnd(18)}</Text>{pad(fit(` ${c.help}`, columns - 23), columns - 23)}
             </Text>
           );
         })}
         {confirming.current
-          ? <Text wrap="truncate"><Text color={WARN_COLOR} bold>y</Text> to close it, any other key to stay</Text>
+          ? <Text dimColor wrap="truncate">Up/Down choose   Enter pick   Esc stay</Text>
           : (
             <Text wrap="truncate">
               <Text color={accent} bold>{"> "}</Text>{shown.left}<Text inverse>{shown.cursor}</Text>{shown.right}
@@ -223,6 +239,7 @@ function MessageRow({ row, accent }: { row: Row; accent: string }) {
   const { kind, text, color, time, you } = row;
   if (kind === "gap") return <Text> </Text>;
   if (kind === "name") return <Text wrap="truncate"><Text color={color} bold>{text}</Text><Text dimColor>{you ? " (you)" : ""}  {time}</Text></Text>;
+  if (kind === "day") return <Text dimColor wrap="truncate">── {text} ──</Text>;
   if (kind === "text") return <Text wrap="truncate"><Text color={color}>▎ </Text>{text}</Text>;
   return (
     <Text wrap="truncate">

@@ -4,11 +4,12 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { render } from "ink";
 import pkg from "../package.json" with { type: "json" };
-import { App } from "./app.tsx";
+import { App, type Leaving } from "./app.tsx";
 import { ChatError, Client } from "./client.ts";
 import { loadIdentity, loadNick, rememberKey, saveNick } from "./config.ts";
 import { formatRoomCode, newSecret, parseRoomCode, tunnelAddress } from "./crypto.ts";
 import { startHost } from "./host.ts";
+import { deleteRoom, saveRoom, type SavedRoom } from "./saves.ts";
 import { pickFromMenu, progressBar, style, working } from "./start.tsx";
 import { cleanText, isNick } from "./text.ts";
 import { downloadSize, findCloudflared, installCloudflared, openTunnel, type Tunnel } from "./tunnel.ts";
@@ -88,19 +89,26 @@ async function getCloudflared(): Promise<string> {
 /** Asks the terminal to fill the clipboard. Works over SSH too; terminals without support ignore it. */
 const copy = (text: string) => void process.stdout.write(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`);
 
-async function chat(client: Client, roomCode: () => string, onQuit: () => void) {
+async function chat(client: Client, roomCode: () => string, onQuit: (how: Leaving) => string | void) {
   const app = render(<App client={client} roomCode={roomCode} copy={copy} onQuit={onQuit} />, { alternateScreen: true, exitOnCtrlC: false });
-  for (const signal of ["SIGTERM", "SIGHUP"] as const) process.once(signal, () => { onQuit(); app.unmount(); });
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) process.once(signal, () => { onQuit("close"); app.unmount(); });
   await app.waitUntilExit();
 }
 
-async function hostRoom(name: string, local: boolean, nickFlag?: string) {
+async function hostRoom(name: string, local: boolean, nickFlag?: string, saved?: SavedRoom) {
   const nick = await chooseNick(nickFlag), identity = loadIdentity(), secret = newSecret();
   const bin = local ? null : await getCloudflared();
-  const roomName = cleanText(name).replace(/\s+/g, " ").trim().slice(0, 40) || `${nick}'s room`;
-  const host = await startHost({ name: roomName, secret, owner: identity.pub, lan: local });
+  const roomName = saved?.name ?? (cleanText(name).replace(/\s+/g, " ").trim().slice(0, 40) || `${nick}'s room`);
+  const host = await startHost({ name: roomName, secret, owner: identity.pub, lan: local, saved });
   const client = new Client({ url: `http://127.0.0.1:${host.port}`, secret, nick, identity, remember: rememberKey });
-  let code = "", tunnel: Tunnel | undefined;
+  let code = "", tunnel: Tunnel | undefined, left = "close" as Leaving;
+  const leave = (how: Leaving) => {
+    try {
+      if (how === "save") saveRoom(host.room.snapshot(), [...client.channels.values()].flatMap((c) => (c.secret ? [{ name: c.name, secret: c.secret }] : [])), saved?.id);
+      if (how === "delete" && saved) deleteRoom(saved.id);
+    } catch (e) { return `Couldn't ${how} the room, so it's still open: ${(e as Error).message}`; }
+    left = how;
+  };
   const lobby = () => client.channels.get("lobby")!;
   try {
     if (bin) {
@@ -114,19 +122,20 @@ async function hostRoom(name: string, local: boolean, nickFlag?: string) {
       }));
     } else code = formatRoomCode(`${await lanAddress()}:${host.port}`, secret);
     await client.connect();
+    if (saved) await client.restore(saved.joined);
     say(style.invite(`npx zchat-cli join ${code}`));
     await ask("Press Enter to go in. ");
     client.notice("Your room is open. Type /invite to see the code again.", lobby());
-    await chat(client, () => code, () => {});
+    await chat(client, () => code, leave);
   } catch (e) {
     if (bin && !code) throw new Error(`${(e as Error).message}\nYou can still host for people on your network with: zchat host --local`);
     throw e;
   } finally {
-    await host.close();
+    await host.close(left === "save");
     tunnel?.stop();
     client.close();
   }
-  say(style.done("Room closed."));
+  say(style.done(left === "save" ? "Room closed and saved. Run zchat again to continue it." : left === "delete" ? "Room closed. Nothing was kept." : "Room closed without saving."));
 }
 
 async function joinRoom(given: string | undefined, nickFlag?: string) {
@@ -152,8 +161,9 @@ async function joinRoom(given: string | undefined, nickFlag?: string) {
 
 async function startMenu(nickFlag?: string) {
   const choice = await pickFromMenu();
-  if (choice === "host" || choice === "local") return hostRoom("", choice === "local", nickFlag);
-  if (choice === "join") return joinRoom(undefined, nickFlag);
+  if (choice.id === "continue") return hostRoom("", false, nickFlag, choice.room);
+  if (choice.id === "host" || choice.id === "local") return hostRoom("", choice.id === "local", nickFlag);
+  if (choice.id === "join") return joinRoom(undefined, nickFlag);
 }
 
 async function main() {
