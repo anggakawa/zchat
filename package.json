@@ -53,5 +53,13 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anggakawa/zchat.git"
+  },
+  "homepage": "https://github.com/anggakawa/zchat#readme",
+  "bugs": {
+    "url": "https://github.com/anggakawa/zchat/issues"
   }
 }
