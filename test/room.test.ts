@@ -32,12 +32,20 @@ test("room holds 100 people", () => {
 test("unknown channel needs create; 50 channels at most", () => {
   const { room, join, out } = setup();
   const a = ok(join("ana"));
+  let last = a;
   room.handle(a, { t: "sub", ch: id(1), create: false });
   expect(out.ana!.at(-1)).toMatchObject({ t: "error", code: "no-channel" });
-  for (let i = 1; i <= 50; i++) room.handle(a, { t: "sub", ch: id(i), create: true });
-  expect(out.ana!.at(-1)).toMatchObject({ t: "subbed" });
-  room.handle(a, { t: "sub", ch: id(51), create: true });
-  expect(out.ana!.at(-1)).toMatchObject({ t: "error", code: "too-many-channels" });
+  for (let i = 1; i <= 50; i++) {
+    const who = i % 10 === 1 ? ok(join("p" + i)) : last;
+    last = who;
+    room.handle(who, { t: "sub", ch: id(i), create: true });
+    expect(out[who.nick]!.at(-1)).toMatchObject({ t: "subbed" });
+  }
+  room.handle(last, { t: "sub", ch: id(99), create: true });
+  expect(out[last.nick]!.at(-1)).toMatchObject({ code: "too-many-channels" });
+  const z = setup(), solo = ok(z.join("solo"));
+  for (let i = 1; i <= 11; i++) z.room.handle(solo, { t: "sub", ch: id(i), create: true });
+  expect(z.out.solo!.at(-1)).toMatchObject({ code: "too-many-yours" });
 });
 test("messages reach only channel members, and history keeps 200", () => {
   const { room, join, out } = setup();
@@ -84,4 +92,21 @@ test("malformed messages are rejected", () => {
   expect(parseClientMessage(JSON.stringify(good))).toEqual(good);
   for (const bad of ["", "null", "[]", "{", '{"t":"x"}', JSON.stringify({ ...good, id: "../" }), JSON.stringify({ ...good, ts: "1" }), JSON.stringify({ ...good, ch: 4 }), JSON.stringify({ ...good, body: "" })])
     expect(parseClientMessage(bad)).toBeNull();
+});
+test("asking for history over and over, or flooding, gets you disconnected", () => {
+  for (const flood of [{ t: "unsub", ch: id(9) }, { t: "pong" }, { t: "kick", nick: "x" }, msg(1)] as const) {
+    const { room, join, out } = setup();
+    room.now = () => 0;
+    const a = ok(join("ana"));
+    for (let i = 0; i < 200; i++) room.handle(a, flood);
+    expect(out.ana!.at(-1)).toBe("closed"); expect(room.members.size).toBe(0);
+  }
+});
+test("a channel's history is limited by size as well as count", () => {
+  const { room, join } = setup();
+  let now = 0; room.now = () => (now += 1000);
+  const a = ok(join("ana"));
+  for (let i = 0; i < 150; i++) room.handle(a, { ...msg(i), body: "x".repeat(20_000) });
+  const kept = room.snapshot().channels[0]!.history;
+  expect(kept.length).toBeLessThanOrEqual(50); expect(kept.at(-1)!.id).toBe(id(149));
 });

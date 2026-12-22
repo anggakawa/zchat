@@ -78,7 +78,7 @@ Bun is a local development dependency for tests and bundling. The published pack
 
 **Private channels**: each has its own 16-byte random secret. HKDF derives an AES-256-GCM key and a separate channel id. The host sees the id, never the name or secret. Each message uses a random 12-byte nonce and is bound to its channel id.
 
-**Identity**: each person has an Ed25519 key. Messages are signed over the channel id, message id, time and text. Clients check signatures and drop repeated ids, so the host cannot forge or replay messages from a key a client already knows. A nickname alone proves nothing: the first time you meet someone, compare fingerprints with `/who`. Clients remember the key behind each nickname and warn if it changes.
+**Identity**: each person has an Ed25519 key. Messages are signed over the room (host key and room id), channel id, message id, time and text, so a message from one room cannot be replayed in another. The host signs each connection to prove it holds the host key. Clients check signatures and drop repeated ids, so the host cannot forge or replay messages from a key a client already knows. A nickname alone proves nothing: the first time you meet someone, compare fingerprints with `/who`. Clients remember the key behind each nickname and warn if it changes.
 
 **Limits stated in the README and `/help`**
 
@@ -91,7 +91,9 @@ Bun is a local development dependency for tests and bundling. The published pack
 
 ## Tunnel
 
-Use `cloudflared` from PATH if present. Otherwise tell the host the source and size, ask, then download a pinned version from Cloudflare's GitHub releases. Verify it against a SHA-256 checksum shipped in the package before running it, and cache it.
+Use `cloudflared` from an absolute PATH folder if present, never from the current folder. Otherwise tell the host the source and size, ask, then download a pinned version from Cloudflare's GitHub releases. Verify it against a SHA-256 checksum shipped in the package before running it, and cache it.
+
+The tunnel program ends with zchat, even after a crash: Windows does this itself, and a small shell guard does it on Mac and Linux. If Cloudflare refuses a tunnel (429), explain it and offer to host on the local network.
 
 Show the room code only after the public address answers. If the tunnel process dies, start another and show the host the new code; people must rejoin with it.
 
@@ -100,6 +102,8 @@ Show the room code only after the public address answers. If the tunnel process 
 - 100 people per room, 50 channels, 4,000 characters per message, 32 KB per frame.
 - 200 messages of history per channel, in the host's memory. It reaches disk only when the host picks "Save and close".
 - 5 messages per second per person, with bursts of 10. Handshakes time out after 10 seconds.
+- History is also limited to about 1 MB per channel. One person can create 10 channels.
+- Other requests (joining channels, kicks) allow 80 at once, then 2 per second. People who keep flooding are disconnected. At most 60 connections can be waiting to identify themselves.
 - Nicknames are 1 to 20 letters, digits, `-` or `_`, unique within a room.
 - Control characters and terminal escape sequences are stripped before display.
 - `/kick` blocks that identity until the room closes. Someone with the code can return under a new identity; the lasting fix is a new room.

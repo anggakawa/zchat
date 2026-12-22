@@ -10,7 +10,7 @@ afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); 
 
 export async function screen(asHost = false) {
   const me = newIdentity(), secret = newSecret();
-  const host = await startHost({ name: "den", secret, owner: asHost ? me.pub : "someone" });
+  const host = await startHost({ name: "den", secret, owner: asHost ? me : newIdentity() });
   const url = `http://127.0.0.1:${host.port}`;
   const client = new Client({ url, secret, nick: "ana", identity: me }), bob = new Client({ url, secret, nick: "bob", identity: newIdentity() });
   await client.connect(); await bob.connect();

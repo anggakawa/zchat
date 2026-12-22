@@ -50,10 +50,14 @@ test("channel messages are bound to key, channel, id and sender", () => {
 test("signatures fail when any field changes", () => {
   const me = c.newIdentity();
   const m = { ch: "lobby", id: "1", ts: 5, nick: "ana", body: "hi" };
-  const sig = c.signChat(me, m);
-  expect(c.verifyChat(me.pub, m, sig)).toBe(true);
-  for (const x of [{ ch: "z" }, { id: "2" }, { ts: 6 }, { nick: "bob" }, { body: "yo" }]) expect(c.verifyChat(me.pub, { ...m, ...x }, sig)).toBe(false);
-  expect(c.verifyChat("junk", m, sig)).toBe(false);
+  const room = { owner: "host-key", id: "room-1" };
+  const sig = c.signChat(me, room, m);
+  expect(c.verifyChat(me.pub, room, m, sig)).toBe(true);
+  // The same message shown in another room, or by another host, must not count as signed.
+  expect(c.verifyChat(me.pub, { ...room, id: "room-2" }, m, sig)).toBe(false);
+  expect(c.verifyChat(me.pub, { ...room, owner: "other" }, m, sig)).toBe(false);
+  for (const x of [{ ch: "z" }, { id: "2" }, { ts: 6 }, { nick: "bob" }, { body: "yo" }]) expect(c.verifyChat(me.pub, room, { ...m, ...x }, sig)).toBe(false);
+  expect(c.verifyChat("junk", room, m, sig)).toBe(false);
 });
 test("join proof is tied to one connection", () => {
   const me = c.newIdentity(), t = Buffer.from("transcript");

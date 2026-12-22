@@ -45,26 +45,26 @@ function gcmOpen(key: Buffer, nonce: Buffer, box: Uint8Array, aad = ""): string 
 
 // ---- connection ----
 
-export type Hello = { v: 1; nonce: string; pub: string };
+export type Hello = { v: 2; nonce: string; pub: string };
 export type OwnHello = { hello: Hello; priv: KeyObject };
 export type Transport = { transcript: Buffer; seal(text: string): Buffer; open(frame: Uint8Array): string };
 
 export function newHello(): OwnHello {
   const { publicKey, privateKey } = generateKeyPairSync("x25519");
-  return { hello: { v: 1, nonce: b64(randomBytes(32)), pub: publicKey.export({ format: "jwk" }).x! }, priv: privateKey };
+  return { hello: { v: 2, nonce: b64(randomBytes(32)), pub: publicKey.export({ format: "jwk" }).x! }, priv: privateKey };
 }
 export function parseHello(raw: string): Hello | null {
   try {
     const h = JSON.parse(raw);
     const key = (s: unknown) => typeof s === "string" && /^[A-Za-z0-9_-]{43}$/.test(s);
-    return h?.v === 1 && key(h.nonce) && key(h.pub) ? { v: 1, nonce: h.nonce, pub: h.pub } : null;
+    return h?.v === 2 && key(h.nonce) && key(h.pub) ? { v: 2, nonce: h.nonce, pub: h.pub } : null;
   } catch { return null; }
 }
 
 /** Mixes a one-time key exchange with the room secret, so a relay without the secret can neither read nor join. */
 export function deriveTransport(side: "client" | "host", secret: string, own: OwnHello, peer: Hello): Transport {
   const [ch, hh] = side === "client" ? [own.hello, peer] : [peer, own.hello];
-  const transcript = createHash("sha256").update(JSON.stringify(["zchat v1", ch.nonce, ch.pub, hh.nonce, hh.pub])).digest();
+  const transcript = createHash("sha256").update(JSON.stringify(["zchat v2", ch.nonce, ch.pub, hh.nonce, hh.pub])).digest();
   const shared = diffieHellman({ privateKey: own.priv, publicKey: createPublicKey({ key: { kty: "OKP", crv: "X25519", x: peer.pub }, format: "jwk" }) });
   const ikm = Buffer.concat([shared, unb64(secret)]);
   const c2h = derive(ikm, transcript, "zchat v1 client to host", 32);
@@ -116,9 +116,15 @@ function verifyText(pub: string, text: string, sig: string): boolean {
     return verify(null, Buffer.from(text), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pub }, format: "jwk" }), unb64(sig));
   } catch { return false; }
 }
-const chatText = (m: Signed) => JSON.stringify(["zchat v1 chat", m.ch, m.id, m.ts, m.nick, m.body]);
-const joinText = (t: Buffer, nick: string) => JSON.stringify(["zchat v1 join", t.toString("hex"), nick]);
-export const signChat = (me: Identity, m: Signed) => signText(me, chatText(m));
-export const verifyChat = (pub: string, m: Signed, sig: string) => verifyText(pub, chatText(m), sig);
+/** A room is known by its host's key and an id, so a message signed in one room proves nothing in another. */
+export type RoomRef = { owner: string; id: string };
+
+const chatText = (r: RoomRef, m: Signed) => JSON.stringify(["zchat v2 chat", r.owner, r.id, m.ch, m.id, m.ts, m.nick, m.body]);
+const joinText = (t: Buffer, nick: string) => JSON.stringify(["zchat v2 join", t.toString("hex"), nick]);
+const hostText = (t: Buffer, id: string) => JSON.stringify(["zchat v2 host", t.toString("hex"), id]);
+export const signChat = (me: Identity, r: RoomRef, m: Signed) => signText(me, chatText(r, m));
+export const verifyChat = (pub: string, r: RoomRef, m: Signed, sig: string) => verifyText(pub, chatText(r, m), sig);
+export const signHost = (me: Identity, t: Buffer, id: string) => signText(me, hostText(t, id));
+export const verifyHost = (r: RoomRef, t: Buffer, sig: string) => verifyText(r.owner, hostText(t, r.id), sig);
 export const signJoin = (me: Identity, t: Buffer, nick: string) => signText(me, joinText(t, nick));
 export const verifyJoin = (pub: string, t: Buffer, nick: string, sig: string) => verifyText(pub, joinText(t, nick), sig);

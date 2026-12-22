@@ -17,6 +17,7 @@ export function personColor(nick: string, pub: string): string {
   const who = nick + pub;
   const known = assigned.get(who);
   if (known) return known;
+  if (assigned.size >= 500) assigned.clear();
   const start = [...who].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % PEOPLE.length;
   const uses = PEOPLE.map((c) => [...assigned.values()].filter((v) => v === c).length);
   const order = PEOPLE.map((_, i) => (start + i) % PEOPLE.length);

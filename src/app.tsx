@@ -1,5 +1,5 @@
 import { Box, Text, useApp, useInput, usePaste, useWindowSize } from "ink";
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import stringWidth from "string-width";
 import type { Client } from "./client.ts";
 import { commandIn, runCommand, suggest, usage } from "./commands.ts";
@@ -18,6 +18,7 @@ const CLOSING: { how: Leaving | null; label: string; help: string }[] = [
 
 type Draft = { text: string; at: number };
 
+const MAX_DRAFT = MAX_TEXT * 2;
 const SIDEBAR = 26, WIDE = 74, TALL = 15;
 
 /** The part of the draft that fits on one line, always including the cursor. */
@@ -45,7 +46,12 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   const draft = () => drafts.current.get(client.active) ?? { text: "", at: 0 };
   const edit = (text: string, at: number) => { drafts.current.set(client.active, { text, at }); picked.current = 0; refresh(); };
   const insert = (raw: string) => {
-    const { text, at } = draft(), add = cleanText(raw);
+    const { text, at } = draft(), room = MAX_DRAFT - text.length;
+    let add = cleanText(raw);
+    if (add.length > room) {
+      add = add.slice(0, Math.max(0, room));
+      client.notice(`That was too long, so only the first part was pasted. Messages can have up to ${MAX_TEXT} characters.`, client.current, "warn");
+    }
     edit(text.slice(0, at) + add + text.slice(at), at + add.length);
   };
   const quit = (how: Leaving) => {
@@ -61,11 +67,20 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   };
 
   useEffect(() => {
-    const change = () => { if (client.status === "ended") exit(); else refresh(); };
+    // Many updates can arrive at once, for example a room's history. Draw once for all of them.
+    let queued: NodeJS.Immediate | undefined;
+    const change = () => {
+      if (client.status === "ended") return exit();
+      queued ??= setImmediate(() => {
+        queued = undefined;
+        for (const id of drafts.current.keys()) if (!client.channels.has(id)) drafts.current.delete(id);
+        refresh();
+      });
+    };
     const rejected = (text: string) => { if (!draft().text) edit(text, text.length); };
     client.on("change", change).on("rejected", rejected);
     change();
-    return () => { client.off("change", change).off("rejected", rejected); };
+    return () => { clearImmediate(queued); client.off("change", change).off("rejected", rejected); };
   }, [client]);
 
   // Short windows drop the outer decoration and narrow ones drop the sidebar, so messages keep the space.
@@ -78,8 +93,10 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   const menuRows = Math.max(0, Math.min(menu.length, height - chrome - 3));
   const menuStart = Math.max(0, picked.current - menuRows + 1);
   const space = Math.max(1, height - chrome - menuRows);
-  const me = { nick: client.opts.nick, pub: client.opts.identity.pub };
-  const all = layout(client.current.lines, pane - 4, me);
+  const all = useMemo(
+    () => layout(client.current.lines, pane - 4, { nick: client.opts.nick, pub: client.opts.identity.pub }),
+    [client.active, client.current.rev, pane],
+  );
   const end = scroll === null ? all.length : Math.min(all.length, Math.max(space, scroll));
   const page = (by: number) => {
     const next = Math.max(Math.min(space, all.length), end + by);

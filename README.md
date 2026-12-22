@@ -69,6 +69,8 @@ Know the limits:
 - A code typed as part of a command stays in your shell history. Run `zchat join` on its own to be asked for it instead.
 - zchat has not had an independent security audit.
 
+If you open many rooms in a short time, Cloudflare may refuse new tunnels for a while (error 429). Wait a few minutes, or host for your own network.
+
 Cloudflare offers these tunnels for testing and development, with no uptime guarantee. If a tunnel drops, zchat opens a new one and gives the host a new code.
 
 Your key and nickname are stored in `.zchat` in your home folder. Messages are written to disk only when a host picks "Save and close". The save holds the last 200 messages per channel. Anyone who can open that folder can read the lobby and the private channels the host was in; other private channels stay encrypted. To delete a save, highlight it in the menu and press d.
@@ -79,7 +81,8 @@ Your key and nickname are stored in `.zchat` in your home folder. Messages are w
 npm install
 npm test
 npm run typecheck
-npm run check:tunnel   # chats through a real tunnel
+npm run check:soak     # looks for memory leaks and slow spots
+npm run check:tunnel   # chats through a real tunnel (Cloudflare limits how often)
 ```
 
 MIT licensed.

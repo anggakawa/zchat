@@ -17,7 +17,7 @@ const until = async (f: () => unknown) => { const end = Date.now() + 4000; while
 const texts = (c: Client, name: string) => [...c.channels.values()].find((x) => x.name === name)!.lines.flatMap((l) => (l.kind === "chat" ? [l.text] : []));
 const notices = (c: Client) => c.channels.get("lobby")!.lines.flatMap((l) => (l.kind === "notice" ? [l.text] : [])).join("\n");
 async function start(owner: Identity, saved?: SavedRoom) {
-  const secret = newSecret(), host = await startHost({ name: "den", secret, owner: owner.pub, saved });
+  const secret = newSecret(), host = await startHost({ name: "den", secret, owner, saved });
   const join = async (nick: string, identity = newIdentity()) => { const c = new Client({ url: `http://127.0.0.1:${host.port}`, secret, nick, identity }); open.push(c); await c.connect(); return c; };
   return { host, join };
 }
@@ -52,15 +52,15 @@ test("a saved room continues with its messages, private channels and blocked peo
   deleteRoom(saved.id); expect(listRooms().rooms).toEqual([]);
 });
 test("saving again replaces the same room, newest first", () => {
-  const state = { name: "a", channels: [{ id: "lobby", history: [] }], blocked: [] };
-  const a = saveRoom(state, []); saveRoom({ ...state, name: "b" }, [], a.id);
+  const state = { id: "a".repeat(32), name: "a", channels: [{ id: "lobby", history: [] }], blocked: [] };
+  const a = saveRoom(state, []); saveRoom({ ...state, name: "b" }, []);
   expect(listRooms().rooms.map((r) => r.name)).toEqual(["b"]);
   deleteRoom(a.id); deleteRoom("../identity");
 });
 test("damaged saves are reported, skipped and left alone", () => {
-  const a = saveRoom({ name: "a", channels: [], blocked: [] }, []);
+  const a = saveRoom({ id: "b".repeat(32), name: "a", channels: [], blocked: [] }, []);
   const file = join(home, "rooms", `${a.id}.json`);
-  for (const bad of ["{oops", "null", JSON.stringify({ ...a, channels: [{ id: "lobby", history: [{ t: "chat" }] }] })]) {
+  for (const bad of ["{oops", "null", JSON.stringify({ ...a, v: 1 }), JSON.stringify({ ...a, channels: [{ id: "lobby", history: [{ t: "chat" }] }] })]) {
     writeFileSync(file, bad);
     expect(listRooms()).toEqual({ rooms: [], damaged: 1 });
     expect(readFileSync(file, "utf8")).toBe(bad);

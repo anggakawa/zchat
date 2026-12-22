@@ -32,12 +32,22 @@ export function loadIdentity(): Identity {
 export const loadNick = () => read<{ nick?: string }>("settings.json")?.nick;
 export const saveNick = (nick: string) => writePrivate("settings.json", { nick });
 
-/** Remembers which keys each nickname has used. Returns true when a known nickname shows up with a new key. */
-export function rememberKey(nick: string, pub: string): boolean {
+const MAX_KNOWN = 20_000, MAX_KEYS = 20;
+
+/** Remembers which keys each nickname has used. Returns the nicknames that showed up with a new key. */
+export function rememberKeys(people: { nick: string; pub: string }[]): string[] {
   const known = new Map(Object.entries(read<Record<string, string[]>>("known.json") ?? {}));
-  const keys = known.get(nick.toLowerCase()) ?? [];
-  if (keys.includes(pub)) return false;
-  known.set(nick.toLowerCase(), [...keys, pub]);
-  writePrivate("known.json", Object.fromEntries(known));
-  return keys.length > 0;
+  const changed: string[] = [];
+  let dirty = false;
+  for (const { nick, pub } of people) {
+    const keys = known.get(nick.toLowerCase()) ?? [];
+    if (keys.includes(pub)) continue;
+    if (keys.length) changed.push(nick);
+    // When full, keep what is already there: dropping old entries would drop their protection.
+    if (keys.length >= MAX_KEYS || (!keys.length && known.size >= MAX_KNOWN)) continue;
+    known.set(nick.toLowerCase(), [...keys, pub]);
+    dirty = true;
+  }
+  if (dirty) writePrivate("known.json", Object.fromEntries(known));
+  return changed;
 }

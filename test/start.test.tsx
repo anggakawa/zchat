@@ -3,7 +3,7 @@ import { render } from "ink-testing-library";
 import type { SavedRoom } from "../src/saves.ts";
 import { StartMenu, type Choice } from "../src/start.tsx";
 
-const room = (id: string, name: string): SavedRoom => ({ v: 1, id, name, savedAt: Date.now(), channels: [{ id: "lobby", history: [] }], blocked: [], joined: [] });
+const room = (id: string, name: string): SavedRoom => ({ v: 2, id, name, savedAt: Date.now(), channels: [{ id: "lobby", history: [] }], blocked: [], joined: [] });
 function menu(rooms: SavedRoom[], damaged = 0) {
   const picks: Choice[] = [], deleted: string[] = [];
   const ui = render(<StartMenu list={() => ({ rooms: rooms.filter((r) => !deleted.includes(r.id)), damaged })} onDelete={(id) => deleted.push(id)} onPick={(c) => picks.push(c)} />);
@@ -20,6 +20,6 @@ test("deleting a save needs a second d", async () => {
   await m.type("d", "d"); expect(m.deleted).toEqual(["a"]); expect(m.ui.lastFrame()).not.toContain("Continue");
 });
 test("without saves the menu is unchanged, and damaged ones are mentioned", async () => {
-  const m = menu([], 1); expect(m.ui.lastFrame()).toContain("1 saved room is damaged");
+  const m = menu([], 1); expect(m.ui.lastFrame()).toContain("1 saved room can't be opened");
   await m.type("d", "\r"); expect(m.picks).toEqual([{ id: "host" }]);
 });

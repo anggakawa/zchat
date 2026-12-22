@@ -17,7 +17,8 @@
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "prepack": "npm run build",
-    "check:tunnel": "bun build test/manual/tunnel-check.ts --target=node --packages=external --outdir=node_modules/.zchat-check && node node_modules/.zchat-check/tunnel-check.js"
+    "check:tunnel": "bun build test/manual/tunnel-check.ts --target=node --packages=external --outdir=node_modules/.zchat-check && node node_modules/.zchat-check/tunnel-check.js",
+    "check:soak": "bun build test/manual/soak.ts --target=node --packages=external --outdir=node_modules/.zchat-check && node --expose-gc node_modules/.zchat-check/soak.js"
   },
   "keywords": [
     "chat",

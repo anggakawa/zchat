@@ -2,20 +2,20 @@ import { EventEmitter } from "node:events";
 import WebSocket from "ws";
 import {
   channelKeys, deriveTransport, newHello, newId, newSecret, openBody, parseChannelCode, parseHello, sealBody,
-  signChat, signJoin, verifyChat, type ChannelKeys, type Identity, type Transport,
+  signChat, signJoin, verifyChat, verifyHost, type ChannelKeys, type Identity, type RoomRef, type Transport,
 } from "./crypto.ts";
 import { CLOSE } from "./host.ts";
-import { LOBBY, type Chat, type ClientMessage, type ErrorCode, type HostMessage, type Person } from "./protocol.ts";
+import { isHexId, LOBBY, type Chat, type ClientMessage, type ErrorCode, type HostMessage, type Person } from "./protocol.ts";
 import { savedWhen } from "./saves.ts";
 import { cleanText, isNick, MAX_TEXT } from "./text.ts";
 
 export type Line =
   | { kind: "chat"; id: string; ts: number; nick: string; pub: string; text: string }
   | { kind: "notice"; id: string; ts: number; text: string; tone?: "warn" };
-export type Channel = { id: string; name: string; secret?: string; keys?: ChannelKeys; lines: Line[]; unread: number; ready: boolean };
+export type Channel = { id: string; name: string; secret?: string; keys?: ChannelKeys; lines: Line[]; unread: number; ready: boolean; /** Goes up whenever lines change. */ rev: number };
 export type Status = "connecting" | "online" | "reconnecting" | "ended";
 
-const KEEP_LINES = 1000, QUIET_MS = 75_000, CONNECT_MS = 20_000;
+const KEEP_LINES = 1000, KEEP_SEEN = 50_000, MAX_PEOPLE = 100, MAX_MET = 500, QUIET_MS = 75_000, CONNECT_MS = 20_000;
 
 const REASONS: Record<ErrorCode, string> = {
   "nick-taken": "Someone in the room already uses that nickname.",
@@ -23,6 +23,7 @@ const REASONS: Record<ErrorCode, string> = {
   kicked: "The host removed you from this room.",
   "no-channel": "No channel has that code. Check that you copied all of it.",
   "too-many-channels": "This room already has 50 channels.",
+  "too-many-yours": "You can make up to 10 private channels in a room.",
   "too-fast": "Not sent: you're sending messages too quickly.",
   "not-owner": "Only the host can do that.",
   "no-person": "You can't remove that person, or they aren't here.",
@@ -35,8 +36,8 @@ export class ChatError extends Error {
 
 type Options = {
   url: string; secret: string; nick: string; identity: Identity;
-  /** Records a nickname's key; returns true when the nickname was known with a different key. */
-  remember?: (nick: string, pub: string) => boolean;
+  /** Records people's keys. Returns the nicknames that were known with a different key. */
+  remember?: (people: Person[]) => string[];
   giveUpMs?: number;
 };
 
@@ -47,7 +48,7 @@ export class Client extends EventEmitter {
   room = "";
   owner = "";
   people: Person[] = [];
-  channels = new Map<string, Channel>([[LOBBY, { id: LOBBY, name: LOBBY, lines: [], unread: 0, ready: false }]]);
+  channels = new Map<string, Channel>([[LOBBY, { id: LOBBY, name: LOBBY, lines: [], unread: 0, ready: false, rev: 0 }]]);
   active = LOBBY;
 
   private ws?: WebSocket;
@@ -55,6 +56,8 @@ export class Client extends EventEmitter {
   private session = newId();
   private seen = new Set<string>();
   private continued?: number;
+  private ref?: RoomRef;
+  private rememberFailed = false;
   private met = new Set<string>();
   private pending = new Map<string, { ch: string; text: string; conn: number }>();
   private waiting = new Map<string, { resolve(): void; reject(e: Error): void }>();
@@ -88,11 +91,12 @@ export class Client extends EventEmitter {
     if (this.status !== "online" || !ch.ready) return "Not sent: you're offline.";
     const secrets = [this.opts.secret, ...[...this.channels.values()].map((c) => c.secret)];
     if (secrets.some((s) => s && text.includes(s))) return "Not sent: that message contains a secret code. Share codes outside the room.";
+    if (!this.ref) return "Not sent: you're offline.";
     const { identity, nick } = this.opts;
     const id = newId(), ts = Date.now();
     const body = ch.keys ? sealBody(ch.keys, id, identity.pub, text) : text;
     this.pending.set(id, { ch: ch.id, text, conn: this.conn });
-    this.write({ t: "send", ch: ch.id, id, ts, body, sig: signChat(identity, { ch: ch.id, id, ts, nick, body }) });
+    this.write({ t: "send", ch: ch.id, id, ts, body, sig: signChat(identity, this.ref, { ch: ch.id, id, ts, nick, body }) });
     return null;
   }
 
@@ -165,7 +169,7 @@ export class Client extends EventEmitter {
   }
   private hear() {
     clearTimeout(this.quiet);
-    this.quiet = setTimeout(() => this.ws?.terminate(), QUIET_MS);
+    this.quiet = setTimeout(() => this.ws?.terminate(), this.channels.get(LOBBY)!.ready ? QUIET_MS : CONNECT_MS);
   }
 
   private dropped(code: number) {
@@ -214,7 +218,8 @@ export class Client extends EventEmitter {
       case "kicked": return this.end(REASONS.kicked, "kicked");
       case "welcome":
         this.room = cleanText(String(m.room)).replace(/\n/g, " ").slice(0, 40);
-        this.owner = String(m.owner);
+        if (!this.meetHost(m)) return this.end("This room's host couldn't prove who they are, so zchat left.");
+        this.owner = this.ref!.owner;
         this.continued = Number.isFinite(m.continued) ? m.continued : undefined;
         for (const c of this.channels.values()) if (c.id !== LOBBY) this.write({ t: "sub", ch: c.id, create: true });
         return;
@@ -225,8 +230,17 @@ export class Client extends EventEmitter {
     }
   }
 
+  /** Checks the host holds the key it claims, and is still the same host after a reconnect. */
+  private meetHost(m: Extract<HostMessage, { t: "welcome" }>): boolean {
+    const ref = { owner: String(m.owner), id: String(m.id) };
+    if (!isHexId(m.id) || !verifyHost(ref, this.transport!.transcript, String(m.sig))) return false;
+    if (this.ref && (this.ref.owner !== ref.owner || this.ref.id !== ref.id)) return false;
+    this.ref = ref;
+    return true;
+  }
+
   private updatePeople(list: Person[]) {
-    const people = list.filter((p) => isNick(p?.nick) && typeof p.pub === "string");
+    const people = list.slice(0, MAX_PEOPLE).filter((p) => isNick(p?.nick) && typeof p.pub === "string" && p.pub.length <= 43).map(({ nick, pub }) => ({ nick, pub }));
     const lobby = this.channels.get(LOBBY)!;
     if (this.status === "online") {
       const key = (p: Person) => p.nick + p.pub;
@@ -235,14 +249,23 @@ export class Client extends EventEmitter {
       for (const p of this.people) if (!after.has(key(p))) this.notice(`${p.nick} left`, lobby);
     }
     this.people = people.sort((a, b) => a.nick.localeCompare(b.nick));
-    for (const p of people) this.meet(p, lobby);
+    this.meet(people, lobby);
     this.changed();
   }
 
-  private meet({ nick, pub }: Person, where: Channel) {
-    if (pub === this.opts.identity.pub || this.met.has(nick + pub)) return;
-    this.met.add(nick + pub);
-    if (this.opts.remember?.(nick, pub)) this.notice(`Careful: this ${nick} has a different key from the ${nick} you met before. Compare fingerprints with /who.`, where, "warn");
+  private meet(people: Person[], where: Channel) {
+    // The cap stops a hostile host from filling our memory or our list of known people with made-up names.
+    const fresh = people.filter((p) => p.pub !== this.opts.identity.pub && !this.met.has(p.nick + p.pub)).slice(0, Math.max(0, MAX_MET - this.met.size));
+    if (!fresh.length || !this.opts.remember) return;
+    for (const p of fresh) this.met.add(p.nick + p.pub);
+    try {
+      for (const nick of this.opts.remember(fresh.map(({ nick, pub }) => ({ nick, pub })))) {
+        this.notice(`Careful: this ${nick} has a different key from the ${nick} you met before. Compare fingerprints with /who.`, where, "warn");
+      }
+    } catch (e) {
+      if (!this.rememberFailed) this.notice(`zchat can't check whether you've met these people before. ${(e as Error).message}`, where, "warn");
+      this.rememberFailed = true;
+    }
   }
 
   private subbed(ch: string) {
@@ -266,12 +289,13 @@ export class Client extends EventEmitter {
     if (!channel || this.seen.has(m.id)) return;
     let text: string;
     try {
-      if (!isNick(m.nick) || !verifyChat(m.pub, m, m.sig)) throw new Error("bad signature");
+      if (!isNick(m.nick) || !isHexId(m.id) || !this.ref || !verifyChat(m.pub, this.ref, m, m.sig)) throw new Error("bad signature");
       text = cleanText(channel.keys ? openBody(channel.keys, m.id, m.pub, m.body) : m.body).slice(0, MAX_TEXT);
     } catch { return this.notice("Hid a message that failed its security check.", channel, "warn"); }
     this.seen.add(m.id);
+    if (this.seen.size > KEEP_SEEN) this.seen.delete(this.seen.values().next().value!);
     this.pending.delete(m.id);
-    this.meet(m, channel);
+    this.meet([m], channel);
     this.add(channel, { kind: "chat", id: m.id, ts: m.ts, nick: m.nick, pub: m.pub, text });
     if (m.ch !== this.active) channel.unread++;
     this.changed();
@@ -301,7 +325,7 @@ export class Client extends EventEmitter {
     const keys = channelKeys(secret);
     if (this.channels.has(keys.id)) return this.select(keys.id);
     if (this.status !== "online") throw new ChatError("You're offline. Try again once you're reconnected.");
-    this.channels.set(keys.id, { id: keys.id, name, secret, keys, lines: [], unread: 0, ready: false });
+    this.channels.set(keys.id, { id: keys.id, name, secret, keys, lines: [], unread: 0, ready: false, rev: 0 });
     try {
       await new Promise<void>((resolve, reject) => {
         this.waiting.set(keys.id, { resolve, reject });
@@ -315,6 +339,7 @@ export class Client extends EventEmitter {
     this.select(keys.id);
   }
   private add(channel: Channel, line: Line) {
+    channel.rev++;
     channel.lines.push(line);
     if (channel.lines.length > KEEP_LINES) channel.lines.shift();
   }

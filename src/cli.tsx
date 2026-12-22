@@ -6,7 +6,7 @@ import { render } from "ink";
 import pkg from "../package.json" with { type: "json" };
 import { App, type Leaving } from "./app.tsx";
 import { ChatError, Client } from "./client.ts";
-import { loadIdentity, loadNick, rememberKey, saveNick } from "./config.ts";
+import { loadIdentity, loadNick, rememberKeys, saveNick } from "./config.ts";
 import { formatRoomCode, newSecret, parseRoomCode, tunnelAddress } from "./crypto.ts";
 import { startHost } from "./host.ts";
 import { deleteRoom, saveRoom, type SavedRoom } from "./saves.ts";
@@ -91,25 +91,29 @@ const copy = (text: string) => void process.stdout.write(`\x1b]52;c;${Buffer.fro
 
 async function chat(client: Client, roomCode: () => string, onQuit: (how: Leaving) => string | void) {
   const app = render(<App client={client} roomCode={roomCode} copy={copy} onQuit={onQuit} />, { alternateScreen: true, exitOnCtrlC: false });
-  for (const signal of ["SIGTERM", "SIGHUP"] as const) process.once(signal, () => { onQuit("close"); app.unmount(); });
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  const stop = () => { onQuit("close"); app.unmount(); };
+  for (const s of signals) process.once(s, stop);
   await app.waitUntilExit();
+  for (const s of signals) process.off(s, stop);
 }
 
 async function hostRoom(name: string, local: boolean, nickFlag?: string, saved?: SavedRoom) {
   const nick = await chooseNick(nickFlag), identity = loadIdentity(), secret = newSecret();
   const bin = local ? null : await getCloudflared();
   const roomName = saved?.name ?? (cleanText(name).replace(/\s+/g, " ").trim().slice(0, 40) || `${nick}'s room`);
-  const host = await startHost({ name: roomName, secret, owner: identity.pub, lan: local, saved });
-  const client = new Client({ url: `http://127.0.0.1:${host.port}`, secret, nick, identity, remember: rememberKey });
+  const host = await startHost({ name: roomName, secret, owner: identity, lan: local, saved });
+  const client = new Client({ url: `http://127.0.0.1:${host.port}`, secret, nick, identity, remember: rememberKeys });
   let code = "", tunnel: Tunnel | undefined, left = "close" as Leaving;
   const leave = (how: Leaving) => {
     try {
-      if (how === "save") saveRoom(host.room.snapshot(), [...client.channels.values()].flatMap((c) => (c.secret ? [{ name: c.name, secret: c.secret }] : [])), saved?.id);
+      if (how === "save") saveRoom(host.room.snapshot(), [...client.channels.values()].flatMap((c) => (c.secret ? [{ name: c.name, secret: c.secret }] : [])));
       if (how === "delete" && saved) deleteRoom(saved.id);
     } catch (e) { return `Couldn't ${how} the room, so it's still open: ${(e as Error).message}`; }
     left = how;
   };
   const lobby = () => client.channels.get("lobby")!;
+  let onlyLocal = false;
   try {
     if (bin) {
       tunnel = await working("Opening your room to the internet. This can take a minute.", openTunnel(bin, host.port, {
@@ -128,13 +132,16 @@ async function hostRoom(name: string, local: boolean, nickFlag?: string, saved?:
     client.notice("Your room is open. Type /invite to see the code again.", lobby());
     await chat(client, () => code, leave);
   } catch (e) {
-    if (bin && !code) throw new Error(`${(e as Error).message}\nYou can still host for people on your network with: zchat host --local`);
-    throw e;
+    if (!bin || code) throw e;
+    say(style.warn((e as Error).message));
+    onlyLocal = /^(y|yes)$/i.test(await ask("Open the room for people on your network instead? [y/N] "));
+    if (!onlyLocal) return;
   } finally {
     await host.close(left === "save");
     tunnel?.stop();
     client.close();
   }
+  if (onlyLocal) return hostRoom(name, true, nick, saved);
   say(style.done(left === "save" ? "Room closed and saved. Run zchat again to continue it." : left === "delete" ? "Room closed. Nothing was kept." : "Room closed without saving."));
 }
 
@@ -146,7 +153,7 @@ async function joinRoom(given: string | undefined, nickFlag?: string) {
   const identity = loadIdentity();
   let nick = await chooseNick(nickFlag);
   for (;;) {
-    const client = new Client({ ...target, nick, identity, remember: rememberKey });
+    const client = new Client({ ...target, nick, identity, remember: rememberKeys });
     try { await working("Joining", client.connect()); }
     catch (e) {
       if (!(e instanceof ChatError) || e.code !== "nick-taken") throw e;

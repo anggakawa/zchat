@@ -12,17 +12,22 @@ function clock(ts: number) {
   return Number.isNaN(d.getTime()) ? "--:--" : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/** A cheap number per calendar day. Formatting a date for every message made typing slow in long chats. */
+const dayOf = (ts: number) => { const d = new Date(ts); return d.getFullYear() * 400 + d.getMonth() * 32 + d.getDate() || 0; };
 const day = (ts: number) => { const d = new Date(ts); return Number.isNaN(d.getTime()) ? "Unknown date" : d.toLocaleDateString("en", { weekday: "short", day: "numeric", month: "short" }); };
 
 /** Turns messages into screen rows. Messages one person sends in a row share a single name line. */
 export function layout(lines: Line[], width: number, me: { nick: string; pub: string }): Row[] {
+  const today = dayOf(Date.now());
+  let before = today;
   return lines.flatMap((line, i) => {
     const prev = lines[i - 1];
     const joined = !!prev && (line.kind === "chat"
       ? prev.kind === "chat" && prev.pub === line.pub && prev.nick === line.nick && Math.abs(line.ts - prev.ts) < SAME_GROUP_MS
       : prev.kind === "notice" && !line.text.includes("\n") && !prev.text.includes("\n"));
     // Saved rooms can hold older messages, so mark where the day changes.
-    const newDay = line.kind === "chat" && day(line.ts) !== (prev ? day(prev.ts) : day(Date.now()));
+    const own = dayOf(line.ts), newDay = line.kind === "chat" && own !== before;
+    before = own;
     const tag = `${width} ${joined} ${!prev} ${newDay}`;
     const hit = cache.get(line);
     if (hit?.tag === tag) return hit.rows;

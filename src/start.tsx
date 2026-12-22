@@ -66,7 +66,7 @@ export function StartMenu({ list, onDelete, onPick }: { list(): { rooms: SavedRo
       {deleting
         ? <Text color={WARN_COLOR}>Delete this saved room for good? Press d again to delete, any other key to keep it.</Text>
         : <Text dimColor>Up/Down choose   Enter pick{onRoom ? "   d delete saved room" : ""}</Text>}
-      {saved.damaged > 0 && <Text color={WARN_COLOR}>{saved.damaged} saved {saved.damaged === 1 ? "room is" : "rooms are"} damaged and can't be opened. Look in the rooms folder inside .zchat.</Text>}
+      {saved.damaged > 0 && <Text color={WARN_COLOR}>{saved.damaged} saved {saved.damaged === 1 ? "room" : "rooms"} can't be opened: damaged, or from an older version. Look in the rooms folder inside .zchat.</Text>}
     </Box>
   );
 }

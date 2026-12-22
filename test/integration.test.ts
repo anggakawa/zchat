@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createServer, connect as dial, type Socket } from "node:net";
 import { Client } from "../src/client.ts";
-import { newId, newIdentity, newSecret, signChat } from "../src/crypto.ts";
+import { newId, newIdentity, newSecret } from "../src/crypto.ts";
 import { startHost, type Host } from "../src/host.ts";
 
 const cleanup: (() => unknown)[] = [];
@@ -13,7 +13,7 @@ export async function until(check: () => unknown, ms = 5000) {
 }
 async function room() {
   const owner = newIdentity(), secret = newSecret();
-  const host = await startHost({ name: "den", secret, owner: owner.pub });
+  const host = await startHost({ name: "den", secret, owner });
   cleanup.push(() => host.close());
   return { host, secret, owner };
 }
@@ -123,7 +123,7 @@ test("warns when a known nickname has a new key", async () => {
   const r = await room();
   const known = new Map([["ana", "old-key"]]);
   await person(r, "ana");
-  const bob = await person(r, "bob", { remember: (n: string, p: string) => known.has(n) && known.get(n) !== p });
+  const bob = await person(r, "bob", { remember: (people: { nick: string; pub: string }[]) => people.filter((p) => known.has(p.nick) && known.get(p.nick) !== p.pub).map((p) => p.nick) });
   expect(notices(bob).some((n) => n.includes("different key"))).toBe(true);
 });
 
@@ -159,4 +159,23 @@ test("kicked people are told, and cannot return", async () => {
   olga.kick("bob"); await until(() => bob.status === "ended");
   expect(bob.endReason).toContain("removed you");
   await expect(person(r, "bob2", { identity })).rejects.toMatchObject({ code: "kicked" });
+});
+test("a host cannot claim someone else's identity", async () => {
+  const r = await room();
+  (r.host.room as any).owner = newIdentity().pub;
+  await expect(person(r, "ana")).rejects.toThrow("couldn't prove");
+});
+test("a broken list of known people warns once and doesn't break the chat", async () => {
+  const r = await room();
+  const ana = await person(r, "ana"), bob = await person(r, "bob", { remember: () => { throw new Error("known.json is damaged."); } });
+  await person(r, "cat"); ana.send("still works"); await until(() => texts(bob).includes("still works"));
+  expect(notices(bob).filter((n) => n.includes("known.json is damaged")).length).toBe(1);
+});
+test("connections that never identify themselves cannot fill the room", async () => {
+  const r = await room();
+  const idle = await Promise.all(Array.from({ length: 80 }, () => new Promise<WebSocket>((done) => { const w = new WebSocket(`ws://127.0.0.1:${r.host.port}`); w.onopen = w.onerror = () => done(w); })));
+  await until(() => idle.filter((w) => w.readyState === WebSocket.OPEN).length <= 60);
+  idle.slice(0, 5).forEach((w) => w.close()); idle.forEach((w) => w.close());
+  await until(async () => true); await Bun.sleep(100);
+  await person(r, "ana");
 });

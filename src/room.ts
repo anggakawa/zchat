@@ -1,15 +1,21 @@
+import { newId } from "./crypto.ts";
 import { LOBBY, type Chat, type ClientMessage, type ErrorCode, type HostMessage } from "./protocol.ts";
 
-const MAX_PEOPLE = 100, MAX_CHANNELS = 50, MAX_HISTORY = 200, PER_SECOND = 5, BURST = 10;
+const MAX_PEOPLE = 100, MAX_CHANNELS = 50, MAX_HISTORY = 200, MAX_YOURS = 10, MAX_CHANNEL_BYTES = 1_000_000;
+// Messages: 5 a second, 10 at once. Everything else a client may ask for: 2 a second, 80 at once.
+const TALK = { rate: 5, burst: 10 }, ACT = { rate: 2, burst: 80 };
+
+type Bucket = { left: number; at: number };
 
 export type Member = {
   nick: string; pub: string; session: string;
   send(m: HostMessage): void; close(): void;
-  tokens: number; refilled: number;
+  talk: Bucket; act: Bucket;
 };
-type Channel = { members: Set<Member>; history: Chat[] };
+type Channel = { members: Set<Member>; history: Chat[]; bytes: number; by?: string };
+const sizeOf = (c: Chat) => c.body.length + 250;
 
-export type RoomState = { name: string; channels: { id: string; history: Chat[] }[]; blocked: string[] };
+export type RoomState = { id: string; name: string; channels: { id: string; history: Chat[] }[]; blocked: string[] };
 
 /** The rules of a room. Private channel bodies pass through here as ciphertext. */
 export class Room {
@@ -17,17 +23,22 @@ export class Room {
   now = Date.now;
   /** When this room was saved, if it was continued from a save. */
   readonly continued?: number;
-  private channels = new Map<string, Channel>([[LOBBY, { members: new Set(), history: [] }]]);
+  readonly id: string;
+  private channels = new Map<string, Channel>([[LOBBY, { members: new Set(), history: [], bytes: 0 }]]);
   private blocked = new Set<string>();
 
   constructor(readonly name: string, readonly owner: string, saved?: RoomState & { savedAt: number }) {
     this.continued = saved?.savedAt;
-    for (const c of saved?.channels ?? []) this.channels.set(c.id, { members: new Set(), history: c.history.slice(-MAX_HISTORY) });
+    this.id = saved?.id ?? newId();
+    for (const c of saved?.channels ?? []) {
+      const history = c.history.slice(-MAX_HISTORY);
+      this.channels.set(c.id, { members: new Set(), history, bytes: history.reduce((n, m) => n + sizeOf(m), 0) });
+    }
     for (const pub of saved?.blocked ?? []) this.blocked.add(pub);
   }
 
   snapshot(): RoomState {
-    return { name: this.name, channels: [...this.channels].map(([id, c]) => ({ id, history: [...c.history] })), blocked: [...this.blocked] };
+    return { id: this.id, name: this.name, channels: [...this.channels].map(([id, c]) => ({ id, history: [...c.history] })), blocked: [...this.blocked] };
   }
 
   join(nick: string, pub: string, session: string, send: Member["send"], close: Member["close"]): Member | ErrorCode {
@@ -37,9 +48,9 @@ export class Room {
     if (holder && (holder.pub !== pub || holder.session !== session)) return "nick-taken";
     if (holder) { this.leave(holder); holder.close(); }
     if (this.members.size >= MAX_PEOPLE) return "room-full";
-    const member: Member = { nick, pub, session, send, close, tokens: BURST, refilled: this.now() };
+    const member: Member = { nick, pub, session, send, close, talk: { left: TALK.burst, at: this.now() }, act: { left: ACT.burst, at: this.now() } };
     this.members.add(member);
-    send({ t: "welcome", room: this.name, owner: this.owner, continued: this.continued });
+    send({ t: "welcome", room: this.name, owner: this.owner, id: this.id, continued: this.continued });
     this.announce();
     this.subscribe(member, LOBBY, false);
     return member;
@@ -53,12 +64,25 @@ export class Room {
 
   handle(member: Member, m: ClientMessage) {
     if (!this.members.has(member)) return;
+    if (m.t !== "send" && !this.spend(member.act, ACT)) return this.drop(member);
     if (m.t === "sub") this.subscribe(member, m.ch, m.create);
     else if (m.t === "unsub" && m.ch !== LOBBY) this.unsubscribe(member, m.ch);
     else if (m.t === "send") this.chat(member, m);
     else if (m.t === "kick") this.kick(member, m.nick);
   }
 
+  private spend(b: Bucket, { rate, burst }: typeof TALK): boolean {
+    const now = this.now();
+    b.left = Math.min(burst, b.left + ((now - b.at) / 1000) * rate);
+    b.at = now;
+    if (b.left < 1) return false;
+    b.left--;
+    return true;
+  }
+  private drop(member: Member) {
+    this.leave(member);
+    member.close();
+  }
   private find(nick: string) {
     return [...this.members].find((m) => m.nick.toLowerCase() === nick.toLowerCase());
   }
@@ -71,7 +95,8 @@ export class Room {
     if (!channel) {
       if (!create) return member.send({ t: "error", code: "no-channel", ch });
       if (this.channels.size > MAX_CHANNELS) return member.send({ t: "error", code: "too-many-channels", ch });
-      this.channels.set(ch, (channel = { members: new Set(), history: [] }));
+      if ([...this.channels.values()].filter((c) => c.by === member.pub).length >= MAX_YOURS) return member.send({ t: "error", code: "too-many-yours", ch });
+      this.channels.set(ch, (channel = { members: new Set(), history: [], bytes: 0, by: member.pub }));
     }
     if (!channel.members.has(member)) {
       channel.members.add(member);
@@ -87,14 +112,15 @@ export class Room {
   private chat(member: Member, m: Extract<ClientMessage, { t: "send" }>) {
     const channel = this.channels.get(m.ch);
     if (!channel?.members.has(member)) return member.send({ t: "error", code: "no-channel", ch: m.ch, id: m.id });
-    const now = this.now();
-    member.tokens = Math.min(BURST, member.tokens + ((now - member.refilled) / 1000) * PER_SECOND);
-    member.refilled = now;
-    if (member.tokens < 1) return member.send({ t: "error", code: "too-fast", ch: m.ch, id: m.id });
-    member.tokens--;
+    if (!this.spend(member.talk, TALK)) {
+      // Someone who keeps flooding past the limit is disconnected.
+      if (!this.spend(member.act, ACT)) return this.drop(member);
+      return member.send({ t: "error", code: "too-fast", ch: m.ch, id: m.id });
+    }
     const chat: Chat = { t: "chat", ch: m.ch, id: m.id, ts: m.ts, nick: member.nick, pub: member.pub, body: m.body, sig: m.sig };
     channel.history.push(chat);
-    if (channel.history.length > MAX_HISTORY) channel.history.shift();
+    channel.bytes += sizeOf(chat);
+    while (channel.history.length > MAX_HISTORY || channel.bytes > MAX_CHANNEL_BYTES) channel.bytes -= sizeOf(channel.history.shift()!);
     for (const to of [...channel.members]) to.send(chat);
   }
   private kick(member: Member, nick: string) {

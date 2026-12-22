@@ -15,10 +15,10 @@ export type ClientMessage =
   | { t: "kick"; nick: string }
   | { t: "pong" };
 
-export type ErrorCode = "nick-taken" | "room-full" | "kicked" | "no-channel" | "too-many-channels" | "too-fast" | "not-owner" | "no-person" | "bad-message";
+export type ErrorCode = "nick-taken" | "room-full" | "kicked" | "no-channel" | "too-many-channels" | "too-many-yours" | "too-fast" | "not-owner" | "no-person" | "bad-message";
 
 export type HostMessage =
-  | { t: "welcome"; room: string; owner: string; continued?: number }
+  | { t: "welcome"; room: string; owner: string; id: string; continued?: number; sig?: string }
   | { t: "people"; people: Person[] }
   | { t: "subbed"; ch: string }
   | Chat
@@ -26,7 +26,7 @@ export type HostMessage =
   | { t: "kicked" }
   | { t: "ping" };
 
-const isHexId = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{32}$/.test(s);
+export const isHexId = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{32}$/.test(s);
 const isChannel = (s: unknown): s is string => s === LOBBY || isHexId(s);
 const isText = (s: unknown, max: number): s is string => typeof s === "string" && s.length > 0 && s.length <= max;
 

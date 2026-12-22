@@ -11,7 +11,7 @@ setTimeout(() => { log("FAILED: took too long"); process.exit(1); }, 150_000).un
 const bin = findCloudflared() ?? (await installCloudflared(() => {}));
 log("cloudflared ready");
 const secret = newSecret(), owner = newIdentity();
-const host = await startHost({ name: "check", secret, owner: owner.pub });
+const host = await startHost({ name: "check", secret, owner });
 let code = "";
 const tunnel = await openTunnel(bin, host.port, { address: (u) => { code = formatRoomCode(tunnelAddress(u), secret); }, lost() {} });
 log("tunnel answers");
