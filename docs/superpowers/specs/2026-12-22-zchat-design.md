@@ -47,10 +47,12 @@ Everything below is the builder's call.
 |---|---|
 | `/private <name>` | Create a private channel and show its code |
 | `/join <channel-code>` | Join a private channel |
-| `/code` | Show the current channel's code; in `#lobby`, the room code |
+| `/invite` (or `/code`) | Show the current channel's code; in `#lobby`, the room code |
 | `/who` | List people in the room and their fingerprints |
 | `/kick <nick>` | Host only |
 | `/leave`, `/quit`, `/help` | Leave a channel, exit, show help |
+
+Typing `/` opens a command menu, a hint line says what to do next, and `zchat` alone opens a start menu.
 
 Tab switches channels. Page Up and Page Down scroll. Quitting as host asks for confirmation, because it closes the room.
 

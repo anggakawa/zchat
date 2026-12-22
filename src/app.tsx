@@ -3,7 +3,8 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import stringWidth from "string-width";
 import wrapAnsi from "wrap-ansi";
 import type { Client, Line } from "./client.ts";
-import { runCommand } from "./commands.ts";
+import { commandIn, runCommand, suggest, usage } from "./commands.ts";
+import { parseChannelCode } from "./crypto.ts";
 import { cleanText } from "./text.ts";
 
 type Row = { key: string; time: string; nick: string; color?: string; text: string; dim: boolean };
@@ -55,9 +56,10 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   const drafts = useRef(new Map<string, Draft>());
   const [scroll, setScroll] = useState<number | null>(null);
   const confirming = useRef(false);
+  const picked = useRef(0);
 
   const draft = () => drafts.current.get(client.active) ?? { text: "", at: 0 };
-  const edit = (text: string, at: number) => { drafts.current.set(client.active, { text, at }); refresh(); };
+  const edit = (text: string, at: number) => { drafts.current.set(client.active, { text, at }); picked.current = 0; refresh(); };
   const insert = (raw: string) => {
     const { text, at } = draft(), add = cleanText(raw);
     edit(text.slice(0, at) + add + text.slice(at), at + add.length);
@@ -79,7 +81,10 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
 
   const wide = columns >= WIDE;
   const width = wide ? columns - SIDEBAR - 1 : columns;
-  const space = Math.max(1, height - 4);
+  const menu = confirming.current ? [] : suggest(draft().text, client.isOwner);
+  const menuRows = Math.max(0, Math.min(menu.length, height - 8));
+  const menuStart = Math.max(0, picked.current - menuRows + 1);
+  const space = Math.max(1, height - 5 - menuRows);
   const all = client.current.lines.flatMap((l) => rowsFor(l, width));
   const end = scroll === null ? all.length : Math.min(all.length, Math.max(space, scroll));
   const page = (by: number) => {
@@ -91,9 +96,18 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
     client.select(ids[(ids.indexOf(client.active) + step + ids.length) % ids.length]!);
     setScroll(null);
   };
+  const complete = () => {
+    const c = suggest(draft().text, client.isOwner)[picked.current];
+    if (!c) return false;
+    const text = `/${c.name}${c.arg ? " " : ""}`;
+    edit(text, text.length);
+    return !!c.arg;
+  };
   const submit = async () => {
-    const { text } = draft();
+    if (complete()) return;
+    let { text } = draft();
     if (!text.trim()) return;
+    if (parseChannelCode(text)) text = `/join ${text.trim()}`;
     setScroll(null);
     if (text.startsWith("/") && !text.startsWith("//")) {
       edit("", 0);
@@ -115,6 +129,12 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
     const { text, at } = draft();
     const back = split(text.slice(0, at)).at(-1)?.length ?? 0, ahead = split(text.slice(at))[0]?.length ?? 0;
     if (key.return) return void submit();
+    const options = suggest(text, client.isOwner);
+    if (options.length) {
+      if (key.tab) return void complete();
+      if (key.escape) return edit("", 0);
+      if (key.upArrow || key.downArrow) { picked.current = (picked.current + (key.upArrow ? -1 : 1) + options.length) % options.length; return refresh(); }
+    }
     if (key.tab) return switchTo(key.shift ? -1 : 1);
     if (key.pageUp) return page(-(space - 1));
     if (key.pageDown) return page(space - 1);
@@ -137,6 +157,11 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   const elsewhere = [...client.channels.values()].reduce((n, c) => n + c.unread, 0);
   const status = client.status === "reconnecting" ? "reconnecting..." : `${client.people.length} online`;
   const prompt = `${name}${secret ? " (private)" : ""} > `;
+  const typing = commandIn(draft().text);
+  const hint = menu.length ? `${picked.current + 1} of ${menu.length}   Up/Down to choose, Enter to pick, Esc to cancel`
+    : typing ? `${usage(typing)}: ${typing.help}`
+    : client.people.length < 2 ? "You're the only one here. Type /invite to get the code to send people."
+    : `/ for commands${client.channels.size > 1 ? "   Tab to switch channel" : ""}${all.length > space ? "   Page Up to scroll back" : ""}`;
   const shown = visibleDraft(draft(), Math.max(4, columns - prompt.length - 1));
 
   return (
@@ -148,7 +173,7 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
       <Text dimColor>{"─".repeat(columns)}</Text>
       <Box height={space}>
         {wide && <Sidebar client={client} height={space} />}
-        <Box flexDirection="column" width={width}>
+        <Box flexDirection="column" justifyContent="flex-end" width={width} height={space}>
           {all.slice(Math.max(0, end - space), end).map((r) => (
             <Text key={r.key} wrap="truncate">
               <Text dimColor>{r.time.padEnd(6)}</Text>
@@ -159,9 +184,13 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
         </Box>
       </Box>
       <Text dimColor>{end < all.length ? "─ newer messages below (Page Down) ".padEnd(columns, "─").slice(0, columns) : "─".repeat(columns)}</Text>
+      {menu.slice(menuStart, menuStart + menuRows).map((c, i) => (
+        <Text key={c.name} wrap="truncate" inverse={menuStart + i === picked.current}> {usage(c).padEnd(16)} {c.help} </Text>
+      ))}
       {confirming.current
         ? <Text color="yellow" wrap="truncate">Quit? This closes the room for everyone. y/n</Text>
         : <Text wrap="truncate"><Text color={secret ? "magenta" : "cyan"}>{prompt}</Text>{shown.left}<Text inverse>{shown.cursor}</Text>{shown.right}</Text>}
+      <Text dimColor wrap="truncate">{confirming.current ? " " : hint}</Text>
     </Box>
   );
 }

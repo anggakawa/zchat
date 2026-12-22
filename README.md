@@ -26,21 +26,25 @@ To host only for people on the same network, with no tunnel:
 npx zchat-cli host --local
 ```
 
+Not sure where to start? Run `npx zchat-cli` on its own for a menu.
+
 Prefer a permanent command? Run `npm install -g zchat-cli`, then use `zchat host` and `zchat join`.
 
 ## In a room
 
+Type `/` to see every command. Pick one with the arrow keys and Enter. The line at the bottom tells you what you can do next.
+
 | Command | What it does |
 |---|---|
+| `/invite` | Show the code that lets people in here |
 | `/private <name>` | Make a private channel and get its code |
-| `/join <code>` | Join a private channel |
-| `/code` | Show the code for the current channel |
+| `/join <code>` | Join a private channel. Pasting the code on its own works too |
 | `/who` | List people and their key fingerprints |
 | `/leave` | Leave a private channel |
 | `/kick <nick>` | Remove someone (host only) |
 | `/quit` | Leave the room |
 
-`/code` and `/private` also copy the code to your clipboard in terminals that support it.
+`/invite` and `/private` also copy the code to your clipboard in terminals that support it.
 
 Tab switches channels. Page Up and Page Down scroll.
 

@@ -5,14 +5,28 @@ import { isNick } from "./text.ts";
 
 const COPIED = "It's also on your clipboard, if your terminal allows that.";
 
+export type Command = { name: string; arg?: string; help: string; hostOnly?: boolean };
+export const COMMANDS: Command[] = [
+  { name: "invite", help: "Show and copy the code that lets people in here" },
+  { name: "private", arg: "<name>", help: "Make a private channel, like /private plans" },
+  { name: "join", arg: "<code>", help: "Join a private channel with its code" },
+  { name: "who", help: "List people and their key fingerprints" },
+  { name: "leave", help: "Leave this private channel" },
+  { name: "kick", arg: "<nick>", help: "Remove someone from the room", hostOnly: true },
+  { name: "help", help: "Explain commands and what is private" },
+  { name: "quit", help: "Leave the room" },
+];
+export const usage = (c: Command) => `/${c.name}${c.arg ? " " + c.arg : ""}`;
+
+/** Commands to suggest while someone is still typing a command's name. */
+export function suggest(text: string, isOwner: boolean): Command[] {
+  const typed = /^\/([a-z]*)$/i.exec(text)?.[1]?.toLowerCase();
+  return typed === undefined ? [] : COMMANDS.filter((c) => c.name.startsWith(typed) && (isOwner || !c.hostOnly));
+}
+export const commandIn = (text: string) => COMMANDS.find((c) => c.name === /^\/(\w+)/.exec(text)?.[1]?.toLowerCase());
+
 export const HELP = `Commands
-/private <name>   make a private channel and get its code
-/join <code>      join a private channel
-/code             show this channel's code
-/who              list people and their key fingerprints
-/leave            leave this private channel
-/kick <nick>      remove someone (host only)
-/quit             leave the room
+${COMMANDS.map((c) => `${usage(c).padEnd(16)}  ${c.help}${c.hostOnly ? " (host only)" : ""}`).join("\n")}
 
 Tab switches channels. Page Up and Page Down scroll. Start a message with // to send a slash.
 
@@ -39,14 +53,14 @@ export async function runCommand(client: Client, input: string, roomCode: string
         return say(`This is a new private channel. Send this code to people outside the room:\n${code}\nThey join with /join followed by the code. ${COPIED}`);
       }
       case "join": return arg ? await client.joinChannel(arg) : say("Add the channel's code, like /join plans#secret.");
-      case "code": {
+      case "invite": case "code": {
         const { name, secret } = client.current;
         const invite = secret ? `/join ${name}#${secret}` : `npx zchat-cli join ${roomCode}`;
         copy(invite);
         return say(`To invite someone here, send them this:\n${invite}\n${COPIED}`);
       }
       case "who": return say(client.people.map((p) => {
-        const tags = [p.pub === client.opts.identity.pub && "you", p.pub === client.owner && "host"].filter(Boolean).join(", ");
+        const tags = [p.pub === client.opts.identity.pub && p.nick === client.opts.nick && "you", p.pub === client.owner && "host"].filter(Boolean).join(", ");
         return `${p.nick.padEnd(20)} ${fingerprint(p.pub)}${tags ? `  (${tags})` : ""}`;
       }).join("\n"));
       case "leave": return client.active === LOBBY ? say("You can't leave the lobby. Use /quit to leave the room.") : client.leaveChannel(client.active);
