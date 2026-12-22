@@ -5,7 +5,7 @@ test("typing / lists commands; arrows and Enter pick one", async () => {
   const s = await screen();
   await s.sees("/ commands");
   await s.type("/"); await s.sees("/private <name>"); await s.sees("/quit");
-  await s.type("p"); expect(s.ui.lastFrame()).not.toContain("/quit");
+  await s.type("p"); expect(s.frame()).not.toContain("/quit");
   await s.type(ENTER); await s.sees("> /private"); await s.sees("/private <name>: Make a private channel");
   await s.type("plans", ENTER); await s.sees("Message plans");
   await s.type("/", "\x1b[B", "\x1b[B", ENTER); await s.sees("/join <code>: Join");
@@ -13,7 +13,7 @@ test("typing / lists commands; arrows and Enter pick one", async () => {
 test("Tab completes a command, Escape clears it", async () => {
   const s = await screen();
   await s.type("/wh", TAB); await s.sees("> /who");
-  await s.type("\x1b"); await Bun.sleep(150); expect(s.ui.lastFrame()).not.toContain("/who");
+  await s.type("\x1b"); await Bun.sleep(150); expect(s.frame()).not.toContain("/who");
 });
 test("pasting a bare channel code joins it instead of posting it", async () => {
   const s = await screen();
@@ -25,5 +25,5 @@ test("two people sharing one key: only one is marked as you", async () => {
   const s = await screen();
   s.client.people = [{ nick: "ana", pub: s.client.opts.identity.pub }, { nick: "twin", pub: s.client.opts.identity.pub }];
   await s.type("/who", ENTER); await s.sees("twin");
-  expect(s.ui.lastFrame()!.match(/  \(you\)/g)!.length).toBe(1);
+  expect(s.frame().match(/  \(you\)/g)!.length).toBe(1);
 });

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Line } from "../src/client.ts";
 import { layout } from "../src/rows.ts";
+import { forgetColors } from "../src/theme.ts";
 
 const me = { nick: "ana", pub: "A" };
 const chat = (id: string, nick: string, min: number, text = id): Line => ({ kind: "chat", id, ts: new Date().setHours(12, 0, 0, 0) + min * 60_000, nick, pub: nick, text });
@@ -26,6 +27,7 @@ test("broken lines don't start with a stray space, typed indentation stays", () 
   expect(text("if x:\n  y")).toEqual(["if x:", "  y"]);
 });
 test("people get different colours while there are enough, even with one shared key", () => {
+  forgetColors();
   const colors = ["p1", "p2", "p3"].map((n) => layout([{ ...chat(n, n, 0), pub: "same" } as Line], 40, me)[0]!.color);
   expect(new Set(colors).size).toBe(3);
 });

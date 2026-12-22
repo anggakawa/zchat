@@ -16,7 +16,7 @@ test("private channel, separate drafts, and unread counts", async () => {
   await s.type("/private plans", ENTER); await s.sees("Message plans"); await s.sees("plans#");
   expect(s.copied[0]).toMatch(/^\/join plans#[\w-]{22}$/);
   await s.sees("only people with the code can read this"); await s.type("for plans only", TAB); await s.sees("Everyone in the room can read this");
-  expect(s.ui.lastFrame()).not.toContain("for plans only");
+  expect(s.frame()).not.toContain("for plans only");
   s.bob.send("psst"); await s.sees("▎ psst");
   await s.type(TAB); await s.sees("for plans only");
   s.bob.send("again"); await s.sees(/# lobby +1/);
@@ -40,7 +40,7 @@ test("scrolling back and returning", async () => {
   const s = await screen();
   for (let i = 0; i < 60; i++) s.client.notice(`line-${i}.`);
   await s.sees("line-59."); 
-  await s.type("\x1b[5~"); await s.sees("Newer messages below"); expect(s.ui.lastFrame()).not.toContain("line-59.");
+  await s.type("\x1b[5~"); await s.sees("Newer messages below"); expect(s.frame()).not.toContain("line-59.");
   await s.type("\x1b[6~"); await s.sees("line-59.");
 });
 test("unknown commands and codes are explained", async () => {
