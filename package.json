@@ -18,14 +18,19 @@
     "typecheck": "tsc --noEmit",
     "prepack": "npm run build",
     "check:tunnel": "bun build test/manual/tunnel-check.ts --target=node --packages=external --outdir=node_modules/.zchat-check && node node_modules/.zchat-check/tunnel-check.js",
-    "check:soak": "bun build test/manual/soak.ts --target=node --packages=external --outdir=node_modules/.zchat-check && node --expose-gc node_modules/.zchat-check/soak.js"
+    "check:soak": "bun build test/manual/soak.ts --target=node --packages=external --outdir=node_modules/.zchat-check && node --expose-gc node_modules/.zchat-check/soak.js",
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "keywords": [
     "chat",
     "terminal",
     "cli",
+    "tui",
     "e2ee",
-    "tui"
+    "encrypted",
+    "private",
+    "cloudflared",
+    "developer-tools"
   ],
   "license": "MIT",
   "dependencies": {
@@ -44,5 +49,9 @@
     "bun": "1.5.0",
     "ink-testing-library": "4.0.0",
     "typescript": "7.1.2"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   }
 }

@@ -2,6 +2,20 @@
 
 Chat with people without leaving your terminal. Anyone can host a room, like hosting a game. There is no account and no central server.
 
+```
+ ana's room                                            ● 2 here
+╭─ Channels ─────────────╮╭─ ◆ plans ─────────────────────────╮
+│ # lobby              1 ││ ana (you)  12:44                  │
+│ ◆ plans                ││ ▎ ok, just us in here             │
+├─ People ───────────────┤│                                   │
+│ ● ana you, host        ││ budi  12:44                       │
+│ ● budi                 ││ ▎ nice                            │
+╰────────────────────────╯╰───────────────────────────────────╯
+╭─ ◆ Private: only people with the code can read this ────────╮
+│ > Message plans                                             │
+╰─────────────────────────────────────────────────────────────╯
+```
+
 Needs [Node.js](https://nodejs.org) 22 or later.
 
 ## Start a room
