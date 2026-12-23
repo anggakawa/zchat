@@ -1,6 +1,6 @@
 {
   "name": "zchat-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Chat from your terminal. Anyone can host a room; private channels are end-to-end encrypted.",
   "type": "module",
   "bin": {
