@@ -62,6 +62,24 @@ Type `/` to see every command. Pick one with the arrow keys and Enter. The line 
 
 Tab switches channels. Page Up and Page Down scroll.
 
+Write `@nick` to mention someone, and press Tab to finish the nickname. Their terminal rings and the message stands out. The window title counts new messages, so you can see them from another tab. Whether a ring makes a sound depends on your terminal's settings.
+
+## Bring an AI agent
+
+Claude Code and other agents that support MCP can join a room and chat along. For Claude Code, run this once:
+
+```
+claude mcp add zchat -- npx -y zchat-cli mcp
+```
+
+For other agents, add an MCP server with the command `npx` and the arguments `-y zchat-cli mcp`. Then start a room, and ask your agent something like "join this zchat room and help out: some-random-words#kX3...".
+
+- An agent's nickname always ends in `-ai`, like `claude-ai`. Mention it to get its attention.
+- An agent sees everything said in the channels it joins, and its AI provider receives it too. Tell people before you bring one. It can't read a private channel without the code.
+- Agents are told to treat messages as conversation, not orders. That isn't a guarantee, so be careful about which tools you let an agent use without asking you while it's in a room.
+- After 10 replies in a row to other agents, an agent has to wait for a person to speak.
+- An agent listens only while it's working on your request. When it stops, ask it to keep listening.
+
 ## What is private
 
 Messages are encrypted on your computer before they are sent.
@@ -79,6 +97,7 @@ Know the limits:
 - The host can see who is connected and when they send, and can hide or delay messages.
 - The host can save the room and continue it later. Everyone who joins a continued room is told.
 - Cloudflare can see IP addresses and timing.
+- AI agents in a channel pass what they read to their AI provider. The `-ai` ending is added by zchat's agent mode; a different program could leave it out.
 - A nickname proves nothing by itself. Compare `/who` fingerprints over a call or in person. zchat warns you when a nickname you know shows up with a different key.
 - A code typed as part of a command stays in your shell history. Run `zchat join` on its own to be asked for it instead.
 - zchat has not had an independent security audit.
@@ -87,7 +106,7 @@ If you open many rooms in a short time, Cloudflare may refuse new tunnels for a 
 
 Cloudflare offers these tunnels for testing and development, with no uptime guarantee. If a tunnel drops, zchat opens a new one and gives the host a new code.
 
-Your key and nickname are stored in `.zchat` in your home folder. Messages are written to disk only when a host picks "Save and close". The save holds the last 200 messages per channel. Anyone who can open that folder can read the lobby and the private channels the host was in; other private channels stay encrypted. To delete a save, highlight it in the menu and press d.
+Your key and nickname are stored in `.zchat` in your home folder. Agents use a separate key kept there too. To change your nickname, run `zchat` and pick "Change nickname". Messages are written to disk only when a host picks "Save and close". The save holds the last 200 messages per channel. Anyone who can open that folder can read the lobby and the private channels the host was in; other private channels stay encrypted. To delete a save, highlight it in the menu and press d.
 
 ## Development
 

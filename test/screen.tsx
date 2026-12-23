@@ -17,8 +17,9 @@ export async function screen(asHost = false) {
   await client.connect(); await bob.connect();
   const quits: string[] = [];
   let problem: string | undefined;
-  const copied: string[] = [];
-  const ui = render(<App client={client} roomCode={() => "addr#" + secret} copy={(t) => copied.push(t)} onQuit={(how) => { quits.push(how); return problem; }} />);
+  const copied: string[] = [], titles: string[] = [];
+  let bells = 0;
+  const ui = render(<App client={client} roomCode={() => "addr#" + secret} copy={(t) => copied.push(t)} bell={() => { bells++; }} setTitle={(t) => titles.push(t)} onQuit={(how) => { quits.push(how); return problem; }} />);
   cleanup.push(() => host.close(), () => { client.close(); bob.close(); }, () => ui.unmount());
   const type = async (...keys: string[]) => { for (const k of keys) { ui.stdin.write(k); await Bun.sleep(25); } };
   // Real terminals get colour codes. Compare only what a person would read.
@@ -26,7 +27,7 @@ export async function screen(asHost = false) {
   const has = (s: string | RegExp) => typeof s === "string" ? frame().includes(s) : s.test(frame());
   const sees = async (s: string | RegExp) => { const end = Date.now() + 3000; while (!has(s)) { if (Date.now() > end) throw new Error(`never saw "${s}" in:\n${frame()}`); await Bun.sleep(10); } };
   await sees("Message #lobby"); await Bun.sleep(50);
-  return { ui, frame, client, bob, type, sees, quits, failWith: (p?: string) => { problem = p; }, copied, secret };
+  return { ui, frame, client, bob, type, sees, quits, failWith: (p?: string) => { problem = p; }, copied, secret, bells: () => bells, title: () => titles.at(-1) };
 }
 export const ENTER = "\r", TAB = "\t", LEFT = "\x1b[D", BACK = "\x7f";
 

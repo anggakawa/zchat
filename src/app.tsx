@@ -1,8 +1,8 @@
 import { Box, Text, useApp, useInput, usePaste, useWindowSize } from "ink";
 import { useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
 import stringWidth from "string-width";
-import type { Client } from "./client.ts";
-import { commandIn, runCommand, suggest, usage } from "./commands.ts";
+import type { ChatLine, Client } from "./client.ts";
+import { commandIn, runCommand, suggest, suggestNick, usage } from "./commands.ts";
 import { parseChannelCode } from "./crypto.ts";
 import { layout, type Row } from "./rows.ts";
 import { cleanText, MAX_TEXT } from "./text.ts";
@@ -20,6 +20,8 @@ type Draft = { text: string; at: number };
 
 const MAX_DRAFT = MAX_TEXT * 2;
 const SIDEBAR = 26, WIDE = 74, TALL = 15;
+/** Mentions closer together than this ring once, so nobody can make a terminal beep non-stop. */
+const BELL_MS = 3000;
 
 /** The part of the draft that fits on one line, always including the cursor. */
 function visibleDraft({ text, at }: Draft, width: number) {
@@ -32,7 +34,7 @@ function visibleDraft({ text, at }: Draft, width: number) {
   return { left, cursor, right };
 }
 
-export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCode: () => string; copy(text: string): void; onQuit(how: Leaving): string | void }) {
+export function App({ client, roomCode, copy, bell, setTitle, onQuit }: { client: Client; roomCode: () => string; copy(text: string): void; bell(): void; setTitle(title: string): void; onQuit(how: Leaving): string | void }) {
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const { columns, rows: height } = useWindowSize();
   const { exit } = useApp();
@@ -45,6 +47,9 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   const setScroll = (to: number | null) => { scroll.current = to; refresh(); };
   const confirming = useRef(false);
   const picked = useRef(0);
+  // Messages in the open channel since the last key press. The person may be looking at another window.
+  const missed = useRef(0);
+  const rang = useRef(0);
 
   const draft = () => drafts.current.get(client.active) ?? { text: "", at: 0 };
   const edit = (text: string, at: number) => { drafts.current.set(client.active, { text, at }); picked.current = 0; refresh(); };
@@ -81,9 +86,15 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
       });
     };
     const rejected = (text: string) => { if (!draft().text) edit(text, text.length); };
-    client.on("change", change).on("rejected", rejected);
+    const message = (line: ChatLine, channel: { id: string }) => {
+      if (channel.id === client.active) missed.current++;
+      if (!client.namesMe(line) || Date.now() - rang.current < BELL_MS) return;
+      rang.current = Date.now();
+      bell();
+    };
+    client.on("change", change).on("rejected", rejected).on("message", message);
     change();
-    return () => { clearImmediate(queued); client.off("change", change).off("rejected", rejected); };
+    return () => { clearImmediate(queued); client.off("change", change).off("rejected", rejected).off("message", message); };
   }, [client]);
 
   // Short windows drop the outer decoration and narrow ones drop the sidebar, so messages keep the space.
@@ -107,6 +118,7 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
     v.end = Math.min(v.total, Math.max(Math.min(v.space, v.total), v.end + direction * Math.max(1, v.space - 1)));
     setScroll(v.end >= v.total ? null : v.end);
   };
+  const nickToFinish = () => { const { text, at } = draft(); return suggestNick(text.slice(0, at), client.people.filter((p) => !client.isMe(p)).map((p) => p.nick)); };
   const switchTo = (step: number) => {
     const ids = [...client.channels.keys()];
     client.select(ids[(ids.indexOf(client.active) + step + ids.length) % ids.length]!);
@@ -134,8 +146,10 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
     if (problem) client.notice(problem, client.current, "warn"); else edit("", 0);
   };
 
-  usePaste((text) => { if (!confirming.current) insert(text); });
+  const noticed = () => { if (missed.current) { missed.current = 0; refresh(); } };
+  usePaste((text) => { noticed(); if (!confirming.current) insert(text); });
   useInput((input, key) => {
+    noticed();
     if (key.ctrl && input === "c") return askToQuit();
     if (confirming.current) {
       if (key.upArrow || key.downArrow || key.tab) { picked.current = (picked.current + (key.upArrow ? -1 : 1) + CLOSING.length) % CLOSING.length; return refresh(); }
@@ -153,6 +167,8 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
       if (key.escape) return edit("", 0);
       if (key.upArrow || key.downArrow) { picked.current = (picked.current + (key.upArrow ? -1 : 1) + options.length) % options.length; return refresh(); }
     }
+    const person = key.tab && !key.shift && nickToFinish();
+    if (person) { const start = text.slice(0, at - person.typed) + person.nick + " "; return edit(start + text.slice(at), start.length); }
     if (key.tab) return switchTo(key.shift ? -1 : 1);
     if (key.pageUp) return page(-1);
     if (key.pageDown) return page(1);
@@ -175,9 +191,13 @@ export function App({ client, roomCode, copy, onQuit }: { client: Client; roomCo
   const offline = client.status === "reconnecting";
   const accent = offline || confirming.current ? WARN_COLOR : secret ? PRIVATE_COLOR : LOBBY_COLOR;
   const elsewhere = [...client.channels.values()].reduce((n, c) => n + c.unread, 0);
+  const news = elsewhere + missed.current;
+  const title = `${news ? `(${news}) ` : ""}${client.room} - zchat`;
+  useEffect(() => { setTitle(title); }, [title]);
   const { text } = draft();
-  const typing = commandIn(text);
+  const typing = commandIn(text), person = nickToFinish();
   const hint = menu.length ? `${picked.current + 1} of ${menu.length}   Up/Down choose   Enter pick   Esc cancel`
+    : person ? `Tab completes @${person.nick}`
     : typing ? `${usage(typing)}: ${typing.help}`
     : !tall && end < all.length ? "Newer messages below. Page Down to see them."
     : client.people.length < 2 ? "You're the only one here. Type /invite to get the code to send people."
@@ -258,11 +278,11 @@ function Sides({ height, color, children }: { height: number; color: string; chi
 }
 
 function MessageRow({ row, accent }: { row: Row; accent: string }) {
-  const { kind, text, color, time, you } = row;
+  const { kind, text, color, time, you, mention } = row;
   if (kind === "gap") return <Text> </Text>;
   if (kind === "name") return <Text wrap="truncate"><Text color={color} bold>{text}</Text><Text dimColor>{you ? " (you)" : ""}  {time}</Text></Text>;
   if (kind === "day") return <Text dimColor wrap="truncate">── {text} ──</Text>;
-  if (kind === "text") return <Text wrap="truncate"><Text color={color}>▎ </Text>{text}</Text>;
+  if (kind === "text") return <Text wrap="truncate"><Text color={color}>{mention ? "█ " : "▎ "}</Text><Text bold={mention}>{text}</Text></Text>;
   return (
     <Text wrap="truncate">
       <Text dimColor>{pad(time ?? "", 6)}</Text>
@@ -297,7 +317,7 @@ function Sidebar({ client, space, accent }: { client: Client; space: number; acc
       <Edge width={SIDEBAR} color={accent} title="Channels" />
       <Sides height={most} color={accent}>
         {channels.slice(from, from + most).map((c) => {
-          const on = c.id === client.active, count = c.unread ? String(c.unread) : "";
+          const on = c.id === client.active, count = c.unread ? `${c.mentions ? "@" : ""}${c.unread}` : "";
           return (
             <Text key={c.id} wrap="truncate" bold={on || c.unread > 0} backgroundColor={on ? accent : undefined} color={on ? ON_COLOR : undefined}>
               {pad(fit(`${c.secret ? "◆" : "#"} ${c.name}`, inner - count.length - 1), inner - count.length)}<Text color={on ? ON_COLOR : c.secret ? PRIVATE_COLOR : LOBBY_COLOR}>{count}</Text>
@@ -308,7 +328,7 @@ function Sidebar({ client, space, accent }: { client: Client; space: number; acc
       <Edge width={SIDEBAR} color={accent} title="People" join />
       <Box flexDirection="column" height={room} paddingX={1} overflow="hidden" borderStyle="round" borderTop={false} borderBottom={false} borderColor={accent}>
         {people.map((p) => {
-          const role = [p.nick === client.opts.nick && p.pub === client.opts.identity.pub && "you", p.pub === client.owner && "host"].filter(Boolean).join(", ");
+          const role = [client.isMe(p) && "you", p.pub === client.owner && "host"].filter(Boolean).join(", ");
           return <Text key={p.nick} wrap="truncate"><Text color={personColor(p.nick, p.pub)}>● </Text>{fit(p.nick, inner - 3 - role.length)}<Text dimColor> {role}</Text></Text>;
         })}
         {people.length < client.people.length && room > 0 && <Text dimColor>and {client.people.length - people.length} more</Text>}

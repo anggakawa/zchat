@@ -23,18 +23,26 @@ export function suggest(text: string, isOwner: boolean): Command[] {
   const typed = /^\/([a-z]*)$/i.exec(text)?.[1]?.toLowerCase();
   return typed === undefined ? [] : COMMANDS.filter((c) => c.name.startsWith(typed) && (isOwner || !c.hostOnly));
 }
+/** The nickname someone is partway through typing after @, just before the cursor. */
+export function suggestNick(before: string, people: string[]): { nick: string; typed: number } | undefined {
+  const typed = /(?:^|[^\w-])@([\w-]*)$/.exec(before)?.[1]?.toLowerCase();
+  if (typed === undefined || people.some((p) => p.toLowerCase() === typed)) return;
+  const nick = people.find((p) => p.toLowerCase().startsWith(typed));
+  return nick ? { nick, typed: typed.length } : undefined;
+}
 export const commandIn = (text: string) => COMMANDS.find((c) => c.name === /^\/(\w+)/.exec(text)?.[1]?.toLowerCase());
 
 export const HELP = `Commands
 ${COMMANDS.map((c) => `${usage(c).padEnd(16)}  ${c.help}${c.hostOnly ? " (host only)" : ""}`).join("\n")}
 
-Tab switches channels. Page Up and Page Down scroll. Start a message with // to send a slash.
+Tab switches channels, or finishes a nickname after @. Mention someone with @nick to ring their terminal. Page Up and Page Down scroll. Start a message with // to send a slash.
 
 What's private
 #lobby is encrypted between you and the host, and the host can read it.
 Private channels can be read only by people with the code, including anyone who gets it later. A code can't be cancelled, so make a new channel instead.
 The host can still see who is connected and when they send. Cloudflare can see IP addresses and timing.
 When closing a room, the host can save its messages on their computer and continue it later. You'll see a notice if a room was continued.
+Names ending in -ai are AI agents. They pass what they read to their AI provider.
 A nickname proves nothing by itself. Compare fingerprints from /who over a call or in person.
 zchat has not had an independent security audit.`;
 

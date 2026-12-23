@@ -5,17 +5,18 @@ import { Logo } from "./app.tsx";
 import { deleteRoom, listRooms, savedWhen, type SavedRoom } from "./saves.ts";
 import { fit, LOBBY_COLOR, ON_COLOR, pad, PRIVATE_COLOR, WARN_COLOR } from "./theme.ts";
 
-export type Choice = { id: "host" | "join" | "local" | "quit" } | { id: "continue"; room: SavedRoom };
+export type Choice = { id: "host" | "join" | "local" | "nick" | "quit" } | { id: "continue"; room: SavedRoom };
 type Item = { choice: Choice; label: string; help: string };
-const CHOICES: Item[] = [
+const choices = (nick?: string): Item[] => [
   { choice: { id: "host" }, label: "Start a room", help: "Invite people anywhere" },
   { choice: { id: "join" }, label: "Join a room", help: "Paste an invite you were sent" },
   { choice: { id: "local" }, label: "Start a room on this network", help: "For people on the same Wi-Fi, no download" },
+  { choice: { id: "nick" }, label: "Change nickname", help: nick ? `You are ${nick}` : "" },
   { choice: { id: "quit" }, label: "Quit", help: "" },
 ];
 const SHOWN = 5;
 
-export function StartMenu({ list, onDelete, onPick }: { list(): { rooms: SavedRoom[]; damaged: number }; onDelete(id: string): void; onPick(c: Choice): void }) {
+export function StartMenu({ nick, list, onDelete, onPick }: { nick?: string; list(): { rooms: SavedRoom[]; damaged: number }; onDelete(id: string): void; onPick(c: Choice): void }) {
   const { exit } = useApp();
   const [saved, setSaved] = useState(list);
   // A ref as well as a render, so keys pressed quickly all count.
@@ -27,7 +28,7 @@ export function StartMenu({ list, onDelete, onPick }: { list(): { rooms: SavedRo
       label: `Continue ${room.name}`,
       help: `${room.channels.length} ${room.channels.length === 1 ? "channel" : "channels"}, saved ${savedWhen(room.savedAt)}`,
     })),
-    ...CHOICES,
+    ...choices(nick),
   ];
   const set = (at: number, deleting = false) => { now.current = { at: (at + items.length) % items.length, deleting }; refresh((n) => n + 1); };
   const pick = (c: Choice) => { onPick(c); exit(); };
@@ -71,9 +72,9 @@ export function StartMenu({ list, onDelete, onPick }: { list(): { rooms: SavedRo
   );
 }
 
-export async function pickFromMenu(): Promise<Choice> {
+export async function pickFromMenu(nick?: string): Promise<Choice> {
   let choice: Choice = { id: "quit" };
-  await render(<StartMenu list={listRooms} onDelete={deleteRoom} onPick={(c) => { choice = c; }} />, { exitOnCtrlC: false }).waitUntilExit();
+  await render(<StartMenu nick={nick} list={listRooms} onDelete={deleteRoom} onPick={(c) => { choice = c; }} />, { exitOnCtrlC: false }).waitUntilExit();
   // Let the terminal finish handing the keyboard back before the next prompt opens.
   await new Promise((r) => setTimeout(r, 10));
   return choice;

@@ -1,8 +1,9 @@
 import wrapAnsi from "wrap-ansi";
 import type { Line } from "./client.ts";
+import { mentions } from "./text.ts";
 import { personColor } from "./theme.ts";
 
-export type Row = { key: string; kind: "gap" | "name" | "text" | "notice" | "code" | "warn" | "day"; text: string; color?: string; time?: string; you?: boolean };
+export type Row = { key: string; kind: "gap" | "name" | "text" | "notice" | "code" | "warn" | "day"; text: string; color?: string; time?: string; you?: boolean; /** Part of a message that mentions you. */ mention?: boolean };
 
 const SAME_GROUP_MS = 5 * 60_000;
 const cache = new WeakMap<Line, { tag: string; rows: Row[] }>();
@@ -38,9 +39,10 @@ export function layout(lines: Line[], width: number, me: { nick: string; pub: st
     const wrap = (s: string, w: number) => s.split("\n").flatMap((part) =>
       wrapAnsi(part, Math.max(8, w), { hard: true, trim: false }).split("\n").map((row, n) => (n ? row.replace(/^ /, "") : row)));
     if (line.kind === "chat") {
-      const color = personColor(line.nick, line.pub);
-      if (!joined || newDay) rows.push({ key: line.id + "name", kind: "name", text: line.nick, color, time: clock(line.ts), you: line.nick === me.nick && line.pub === me.pub });
-      wrap(line.text, width - 2).forEach((text, n) => rows.push({ key: line.id + n, kind: "text", text, color }));
+      const color = personColor(line.nick, line.pub), you = line.nick === me.nick && line.pub === me.pub;
+      const mention = !you && mentions(line.text, me.nick);
+      if (!joined || newDay) rows.push({ key: line.id + "name", kind: "name", text: line.nick, color, time: clock(line.ts), you });
+      wrap(line.text, width - 2).forEach((text, n) => rows.push({ key: line.id + n, kind: "text", text, color, mention }));
     } else {
       let n = 0;
       for (const part of line.text.split("\n")) {

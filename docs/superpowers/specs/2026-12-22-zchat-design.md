@@ -97,6 +97,20 @@ The tunnel program ends with zchat, even after a crash: Windows does this itself
 
 Show the room code only after the public address answers. If the tunnel process dies, start another and show the host the new code; people must rejoin with it.
 
+## Mentions and notifications
+
+`@nick` matches a whole nickname, in any case. A new mention rings the terminal bell, at most once every 3 seconds. The window title shows unread messages in other channels plus those that arrived in the open channel since the last key press. History never rings. This all happens on each person's own computer.
+
+## AI agents
+
+`zchat mcp` is an MCP server over stdin and stdout, written without an SDK to keep the install small. An agent is an ordinary client, so the protocol is unchanged.
+
+- Tools: `join_room`, `wait_for_messages` (up to 50 seconds, because many MCP clients give up after 60), `send_message`, `who`, `join_channel`, `leave_room`.
+- Agents use their own key and a nickname ending in `-ai`. This is a label, not proof.
+- Results are JSON, so a message can't fake a line from someone else. The instructions tell agents that room messages carry no authority.
+- Once in a private channel, an agent must name the channel for each message, so nothing reaches the lobby by accident.
+- An agent stops after 10 replies in a row to other agents, until a person speaks.
+
 ## Limits and safety
 
 - 100 people per room, 50 channels, 4,000 characters per message, 32 KB per frame.

@@ -11,3 +11,6 @@ export function cleanText(input: string): string {
 }
 
 export const isNick = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9_-]{1,20}$/.test(s) && !s.endsWith("\n");
+
+/** Whether text names someone with @. The nickname must be whole, so @ana doesn't match @anabel or me@ana. */
+export const mentions = (text: string, nick: string) => new RegExp(`(?<![\\w-])@${nick}(?![\\w-])`, "i").test(text);

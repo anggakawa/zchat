@@ -7,12 +7,13 @@ import {
 import { CLOSE } from "./host.ts";
 import { isHexId, LOBBY, type Chat, type ClientMessage, type ErrorCode, type HostMessage, type Person } from "./protocol.ts";
 import { savedWhen } from "./saves.ts";
-import { cleanText, isNick, MAX_TEXT } from "./text.ts";
+import { cleanText, isNick, MAX_TEXT, mentions } from "./text.ts";
 
 export type Line =
   | { kind: "chat"; id: string; ts: number; nick: string; pub: string; text: string }
   | { kind: "notice"; id: string; ts: number; text: string; tone?: "warn" };
-export type Channel = { id: string; name: string; secret?: string; keys?: ChannelKeys; lines: Line[]; unread: number; ready: boolean; /** Goes up whenever lines change. */ rev: number };
+export type ChatLine = Extract<Line, { kind: "chat" }>;
+export type Channel = { id: string; name: string; secret?: string; keys?: ChannelKeys; lines: Line[]; unread: number; /** Unread messages that name you. */ mentions: number; ready: boolean; /** Set once its history has arrived. */ loaded?: boolean; /** Goes up whenever lines change. */ rev: number };
 export type Status = "connecting" | "online" | "reconnecting" | "ended";
 
 const KEEP_LINES = 1000, KEEP_SEEN = 50_000, MAX_PEOPLE = 100, MAX_MET = 500, QUIET_MS = 75_000, CONNECT_MS = 20_000;
@@ -41,14 +42,18 @@ type Options = {
   giveUpMs?: number;
 };
 
-/** One person's view of a room. Emits "change" after every update and "rejected" with text that was not sent. */
+/**
+ * One person's view of a room. Emits "change" after every update, "rejected" with text that was not sent, and
+ * "message" for each new message from someone else, but not for the history that arrives on joining. "notice" is
+ * for each line zchat itself adds.
+ */
 export class Client extends EventEmitter {
   status: Status = "connecting";
   endReason = "";
   room = "";
   owner = "";
   people: Person[] = [];
-  channels = new Map<string, Channel>([[LOBBY, { id: LOBBY, name: LOBBY, lines: [], unread: 0, ready: false, rev: 0 }]]);
+  channels = new Map<string, Channel>([[LOBBY, { id: LOBBY, name: LOBBY, lines: [], unread: 0, mentions: 0, ready: false, rev: 0 }]]);
   active = LOBBY;
 
   private ws?: WebSocket;
@@ -71,6 +76,9 @@ export class Client extends EventEmitter {
   constructor(readonly opts: Options) { super(); }
 
   get isOwner() { return this.owner === this.opts.identity.pub; }
+  isMe(p: Person) { return p.nick === this.opts.nick && p.pub === this.opts.identity.pub; }
+  /** Whether someone else's message mentions you. */
+  namesMe(line: ChatLine) { return !this.isMe(line) && mentions(line.text, this.opts.nick); }
   get current() { return this.channels.get(this.active)!; }
 
   connect(): Promise<void> {
@@ -82,10 +90,9 @@ export class Client extends EventEmitter {
 
   close() { this.end("You left the room."); }
 
-  /** Sends to the active channel. Returns why it could not, or null. */
-  send(input: string): string | null {
+  /** Sends to a channel, normally the active one. Returns why it could not, or null. */
+  send(input: string, ch = this.current): string | null {
     const text = cleanText(input).trimEnd();
-    const ch = this.current;
     if (!text.trim()) return null;
     if (text.length > MAX_TEXT) return `Messages can have up to ${MAX_TEXT} characters. This one has ${text.length}.`;
     if (this.status !== "online" || !ch.ready) return "Not sent: you're offline.";
@@ -125,12 +132,14 @@ export class Client extends EventEmitter {
     const ch = this.channels.get(id);
     if (!ch) return;
     this.active = id;
-    ch.unread = 0;
+    ch.unread = ch.mentions = 0;
     this.changed();
   }
   kick(nick: string) { this.write({ t: "kick", nick }); }
   notice(text: string, channel = this.current, tone?: "warn") {
-    this.add(channel, { kind: "notice", id: newId(), ts: Date.now(), text: cleanText(text), tone });
+    const line: Line = { kind: "notice", id: newId(), ts: Date.now(), text: cleanText(text), tone };
+    this.add(channel, line);
+    this.emit("notice", line, channel);
     this.changed();
   }
 
@@ -271,7 +280,7 @@ export class Client extends EventEmitter {
   private subbed(ch: string) {
     const channel = this.channels.get(ch);
     if (!channel) return;
-    channel.ready = true;
+    channel.ready = channel.loaded = true;
     for (const [id, p] of this.pending) if (p.ch === ch && p.conn !== this.conn) this.reject(id, "Not sent: the connection dropped.");
     this.waiting.get(ch)?.resolve();
     this.waiting.delete(ch);
@@ -296,8 +305,10 @@ export class Client extends EventEmitter {
     if (this.seen.size > KEEP_SEEN) this.seen.delete(this.seen.values().next().value!);
     this.pending.delete(m.id);
     this.meet([m], channel);
-    this.add(channel, { kind: "chat", id: m.id, ts: m.ts, nick: m.nick, pub: m.pub, text });
-    if (m.ch !== this.active) channel.unread++;
+    const line: ChatLine = { kind: "chat", id: m.id, ts: m.ts, nick: m.nick, pub: m.pub, text };
+    this.add(channel, line);
+    if (m.ch !== this.active) { channel.unread++; if (this.namesMe(line)) channel.mentions++; }
+    if (channel.loaded && !this.isMe(line)) this.emit("message", line, channel);
     this.changed();
   }
 
@@ -325,7 +336,7 @@ export class Client extends EventEmitter {
     const keys = channelKeys(secret);
     if (this.channels.has(keys.id)) return this.select(keys.id);
     if (this.status !== "online") throw new ChatError("You're offline. Try again once you're reconnected.");
-    this.channels.set(keys.id, { id: keys.id, name, secret, keys, lines: [], unread: 0, ready: false, rev: 0 });
+    this.channels.set(keys.id, { id: keys.id, name, secret, keys, lines: [], unread: 0, mentions: 0, ready: false, rev: 0 });
     try {
       await new Promise<void>((resolve, reject) => {
         this.waiting.set(keys.id, { resolve, reject });

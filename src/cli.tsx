@@ -4,11 +4,13 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { render } from "ink";
 import pkg from "../package.json" with { type: "json" };
+import { Agent, agentNick } from "./agent.ts";
 import { App, type Leaving } from "./app.tsx";
 import { ChatError, Client } from "./client.ts";
 import { loadIdentity, loadNick, rememberKeys, saveNick } from "./config.ts";
 import { formatRoomCode, newSecret, parseRoomCode, tunnelAddress } from "./crypto.ts";
 import { startHost } from "./host.ts";
+import { serveMcp } from "./mcp.ts";
 import { deleteRoom, saveRoom, type SavedRoom } from "./saves.ts";
 import { pickFromMenu, progressBar, style, working } from "./start.tsx";
 import { cleanText, isNick } from "./text.ts";
@@ -19,6 +21,7 @@ const USAGE = `zchat ${pkg.version}: chat from your terminal
   zchat                    choose from a menu
   zchat host [room name]   start a room and invite people
   zchat join [code]        join a room (asks for the code if you leave it out)
+  zchat mcp                let an AI agent join rooms (the agent starts this itself)
 
   --local         host only for people on the same network, without a tunnel
   --nick <name>   use this nickname just this once
@@ -40,10 +43,11 @@ async function ask(question: string): Promise<string> {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
-async function askNick(why = ""): Promise<string> {
+async function askNick(why = "", current?: string): Promise<string> {
   if (why) say(style.warn(why));
   for (;;) {
-    const nick = await ask("Pick a nickname: ");
+    const nick = await ask(current ? `Pick a nickname (Enter keeps ${current}): ` : "Pick a nickname: ");
+    if (!nick && current) return current;
     if (isNick(nick)) return nick;
     say(style.warn("Use 1 to 20 letters, digits, - or _."));
   }
@@ -89,12 +93,20 @@ async function getCloudflared(): Promise<string> {
 /** Asks the terminal to fill the clipboard. Works over SSH too; terminals without support ignore it. */
 const copy = (text: string) => void process.stdout.write(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`);
 
+const bell = () => void process.stdout.write("\x07");
+// The room name inside the title was cleaned when it arrived, so it can't carry escape sequences.
+const setTitle = (title: string) => void process.stdout.write(`\x1b]2;${title}\x07`);
+
 async function chat(client: Client, roomCode: () => string, onQuit: (how: Leaving) => string | void) {
-  const app = render(<App client={client} roomCode={roomCode} copy={copy} onQuit={onQuit} />, { alternateScreen: true, exitOnCtrlC: false });
+  // Remembers the window's title, and puts it back afterwards where the terminal can.
+  process.stdout.write("\x1b[22;2t");
+  const app = render(<App client={client} roomCode={roomCode} copy={copy} bell={bell} setTitle={setTitle} onQuit={onQuit} />, { alternateScreen: true, exitOnCtrlC: false });
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   const stop = () => { onQuit("close"); app.unmount(); };
   for (const s of signals) process.once(s, stop);
   await app.waitUntilExit();
+  setTitle("");
+  process.stdout.write("\x1b[23;2t");
   for (const s of signals) process.off(s, stop);
 }
 
@@ -167,7 +179,16 @@ async function joinRoom(given: string | undefined, nickFlag?: string) {
 }
 
 async function startMenu(nickFlag?: string) {
-  const choice = await pickFromMenu();
+  const saved = nickFlag ?? loadNick(), current = isNick(saved) ? saved : undefined;
+  const choice = await pickFromMenu(current);
+  if (choice.id === "nick") {
+    const nick = await askNick("", current);
+    // Pressing Enter keeps things as they are, so a --nick meant for one session isn't saved.
+    if (nick === current) return startMenu(nickFlag);
+    saveNick(nick);
+    say(style.done(`You are now ${nick}`));
+    return startMenu();
+  }
   if (choice.id === "continue") return hostRoom("", false, nickFlag, choice.room);
   if (choice.id === "host" || choice.id === "local") return hostRoom("", choice.id === "local", nickFlag);
   if (choice.id === "join") return joinRoom(undefined, nickFlag);
@@ -183,6 +204,11 @@ async function main() {
   if (values.help) return say(USAGE);
   if (!command && process.stdin.isTTY && process.stdout.isTTY) return startMenu(values.nick);
   if (!command) return say(USAGE);
+  if (command === "mcp") {
+    if (process.stdin.isTTY) throw new Error("This is for AI agents, which start it themselves. To add it to Claude Code, run:\nclaude mcp add zchat -- npx -y zchat-cli mcp");
+    const agent = new Agent({ identity: () => loadIdentity("agent"), remember: (people) => rememberKeys(people, "agent"), name: values.nick && agentNick(values.nick) });
+    return serveMcp(agent, process.stdin, say, pkg.version);
+  }
   if (command !== "host" && command !== "join") throw new Error(`There's no "${command}" command.\n\n${USAGE}`);
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("zchat needs an interactive terminal.");
   if (command === "host") await hostRoom(rest.join(" "), values.local, values.nick);
