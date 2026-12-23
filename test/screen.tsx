@@ -20,6 +20,8 @@ export async function screen(asHost = false) {
   const copied: string[] = [], titles: string[] = [];
   let bells = 0;
   const ui = render(<App client={client} roomCode={() => "addr#" + secret} copy={(t) => copied.push(t)} bell={() => { bells++; }} setTitle={(t) => titles.push(t)} onQuit={(how) => { quits.push(how); return problem; }} />);
+  // The test screen has no height of its own, and would borrow the real terminal's.
+  Object.assign(ui.stdout, { rows: 24 }).emit("resize");
   cleanup.push(() => host.close(), () => { client.close(); bob.close(); }, () => ui.unmount());
   const type = async (...keys: string[]) => { for (const k of keys) { ui.stdin.write(k); await Bun.sleep(25); } };
   // Real terminals get colour codes. Compare only what a person would read.
