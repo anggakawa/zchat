@@ -1,0 +1,57 @@
+name: Release
+
+# Push a version tag (v0.3.0) to publish that version to npm.
+# Run it by hand from the Actions tab to check everything without publishing.
+#
+# npm trusts this file by name, so no token is stored here. If you rename it,
+# update the trusted publisher in the package settings on npmjs.com.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Must match the environment name in the trusted publisher on npmjs.com.
+    environment: Production Zchat
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Check the tag matches package.json
+        if: github.event_name == 'push'
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json ($version)"
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Build and list what would be published
+        run: npm pack --dry-run
+
+      # Typecheck and tests run again here through prepublishOnly.
+      - name: Publish to npm
+        if: github.event_name == 'push'
+        run: npm publish
